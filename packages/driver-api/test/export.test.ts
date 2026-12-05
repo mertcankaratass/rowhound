@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   DriverConnection,
   encodeValue,
+  exportQueryHandle,
   formatCsvCell,
   serveDriver,
   type Column,
@@ -200,5 +201,43 @@ describe("Worker-side streaming export (#26)", () => {
     })
 
     await conn.close()
+  })
+
+  test("preserves existing destination file on export cancellation or query error", async () => {
+    const outPath = makeTempPath("existing.csv")
+    writeFileSync(outPath, "original-content\n", "utf8")
+
+    // 1. Cancellation leaves existing file untouched
+    let calls = 0
+    await expect(
+      exportQueryHandle(
+        {
+          columns: async () => [{ name: "id", type: "INT" }],
+          fetch: async () => {
+            calls += 1
+            return [[encodeValue(calls)]]
+          },
+          rowsAffected: async () => null,
+        },
+        { format: "csv", destinationPath: outPath, batchSize: 1 },
+        () => calls >= 1,
+      ),
+    ).rejects.toMatchObject({ kind: "cancelled" })
+    expect(readFileSync(outPath, "utf8")).toBe("original-content\n")
+
+    // 2. Query failure leaves existing file untouched
+    await expect(
+      exportQueryHandle(
+        {
+          columns: async () => [{ name: "id", type: "INT" }],
+          fetch: async () => {
+            throw { kind: "other", message: "query boom" }
+          },
+          rowsAffected: async () => null,
+        },
+        { format: "json", destinationPath: outPath },
+      ),
+    ).rejects.toMatchObject({ message: "query boom" })
+    expect(readFileSync(outPath, "utf8")).toBe("original-content\n")
   })
 })

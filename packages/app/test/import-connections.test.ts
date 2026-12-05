@@ -25,8 +25,13 @@ describe("importFromUrl (#20)", () => {
     expect(imported.secrets).toEqual({ password: "s3cr3t" })
   })
 
-  test("throws when no driver supports the URL", () => {
-    expect(() => importFromUrl("unknown://host/db", [postgresDriver])).toThrow()
+  test("throws without leaking password when no driver supports the URL", () => {
+    try {
+      importFromUrl("unknown://alice:super-secret@host/db", [postgresDriver])
+      throw new Error("expected throw")
+    } catch (err) {
+      expect((err as Error).message).not.toContain("super-secret")
+    }
   })
 })
 
@@ -133,14 +138,22 @@ dbname=dev
   })
 
   test("resolves libpq service file search locations per platform", () => {
-    const posixPaths = resolvePgServicePaths({
+    // When PGSERVICEFILE is set, it replaces ~/.pg_service.conf (matching libpq)
+    const withEnv = resolvePgServicePaths({
       platform: "linux",
       env: { PGSERVICEFILE: "/tmp/custom.conf", PGSYSCONFDIR: "/etc/pg" },
       homeDir: "/home/ada",
     })
-    expect(posixPaths[0]).toBe("/tmp/custom.conf")
-    expect(posixPaths).toContain("/home/ada/.pg_service.conf")
-    expect(posixPaths).toContain("/etc/pg/pg_service.conf")
+    expect(withEnv[0]).toBe("/tmp/custom.conf")
+    expect(withEnv).not.toContain("/home/ada/.pg_service.conf")
+    expect(withEnv).toContain("/etc/pg/pg_service.conf")
+
+    const defaultPosix = resolvePgServicePaths({
+      platform: "linux",
+      env: {},
+      homeDir: "/home/ada",
+    })
+    expect(defaultPosix[0]).toBe("/home/ada/.pg_service.conf")
 
     const winPaths = resolvePgServicePaths({
       platform: "win32",

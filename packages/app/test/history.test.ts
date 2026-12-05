@@ -81,6 +81,27 @@ describe("openQueryHistory (#25)", () => {
     expect(paged).toHaveLength(1)
     expect(paged[0]?.connectionId).toBe("conn-2")
 
+    // Non-ASCII uppercase characters remain searchable
+    history.record({
+      connectionId: "conn-1",
+      sql: "SELECT * FROM ÇALIŞAN WHERE ad = 'É'",
+      startedAt: "2026-12-05T10:15:00.000Z",
+      durationMs: 5,
+      rowCount: 1,
+      status: "ok",
+    })
+    expect(history.search({ query: "ÇALIŞAN" })).toHaveLength(1)
+    expect(history.search({ query: "É" })).toHaveLength(1)
+
     history.close()
+  })
+
+  test("rejects history databases with a schema version newer than supported", () => {
+    const dbPath = makeHistoryPath()
+    const raw = new Database(dbPath, { create: true })
+    raw.run(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`)
+    raw.close()
+
+    expect(() => openQueryHistory(dbPath)).toThrow(/newer than supported/)
   })
 })
