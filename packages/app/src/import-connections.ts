@@ -39,7 +39,7 @@ export function importFromUrl(url: string, drivers: readonly Driver[]): Imported
     }
   }
 
-  throw new Error(`No registered driver can parse connection URL: ${trimmed}`)
+  throw new Error("No registered driver can parse this connection URL")
 }
 
 function splitPgPassLine(line: string): string[] | null {
@@ -223,16 +223,18 @@ export function resolvePgServicePaths(ctx: PlatformPathContext = {}): string[] {
 
   if (env.PGSERVICEFILE?.trim()) {
     paths.push(env.PGSERVICEFILE.trim())
+  } else if (platform === "win32") {
+    const appData = env.APPDATA || win32.join(home, "AppData", "Roaming")
+    paths.push(win32.join(appData, "postgresql", ".pg_service.conf"))
+  } else {
+    paths.push(posix.join(home, ".pg_service.conf"))
   }
 
   if (platform === "win32") {
-    const appData = env.APPDATA || win32.join(home, "AppData", "Roaming")
-    paths.push(win32.join(appData, "postgresql", ".pg_service.conf"))
     if (env.PGSYSCONFDIR?.trim()) {
       paths.push(win32.join(env.PGSYSCONFDIR.trim(), "pg_service.conf"))
     }
   } else {
-    paths.push(posix.join(home, ".pg_service.conf"))
     if (env.PGSYSCONFDIR?.trim()) {
       paths.push(posix.join(env.PGSYSCONFDIR.trim(), "pg_service.conf"))
     }

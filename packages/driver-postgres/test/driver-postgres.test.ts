@@ -206,7 +206,10 @@ if (pgUrl) {
         indexName: "idx_rh_children_title",
         foreignKeyColumn: "parent_id",
       },
-      setupTransactionTable: "DROP TABLE IF EXISTS rh_tx_test; CREATE TABLE rh_tx_test (id INT PRIMARY KEY)",
+      setupTransactionTable: [
+        "DROP TABLE IF EXISTS rh_tx_test",
+        "CREATE TABLE rh_tx_test (id INT PRIMARY KEY)",
+      ],
       insertTxRow: (id) => `INSERT INTO rh_tx_test (id) VALUES (${id})`,
       selectTxCount: "SELECT COUNT(*)::int4 FROM rh_tx_test",
       beginTransaction: "BEGIN",

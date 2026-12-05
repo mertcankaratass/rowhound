@@ -143,8 +143,10 @@ function buildSslOption(
     return "prefer"
   }
 
+  // Match libpq: sslmode=require with an explicit sslrootcert verifies the CA (like verify-ca)
+  const verifyCa = mode === "verify-ca" || (mode === "require" && Boolean(config.sslrootcert))
   const tls: TlsOptions = {
-    rejectUnauthorized: mode === "verify-ca" || mode === "verify-full",
+    rejectUnauthorized: verifyCa || mode === "verify-full",
   }
   if (config.sslrootcert) {
     tls.ca = readFileSync(config.sslrootcert)
@@ -158,7 +160,7 @@ function buildSslOption(
   if (secrets.sslkeypassphrase) {
     tls.passphrase = secrets.sslkeypassphrase
   }
-  if (mode === "verify-ca") {
+  if (verifyCa) {
     tls.checkServerIdentity = () => undefined
   }
   return tls

@@ -186,6 +186,7 @@ describe("encodeValue", () => {
       value: "9007199254740993",
     })
     expect(encodeValue(3.14)).toEqual({ kind: "float", value: 3.14 })
+    expect(encodeValue(1e300)).toEqual({ kind: "float", value: 1e300 })
     expect(encodeValue("hello")).toEqual({ kind: "text", value: "hello" })
     expect(encodeValue(new Uint8Array([1, 2, 3]))).toEqual({
       kind: "bytes",
@@ -255,9 +256,18 @@ describe("DriverConnection", () => {
     })
 
     await s1.close()
-    const s3 = await connection.openSession()
     await s2.close()
-    await s3.close()
+
+    // Concurrent openSession() calls cannot exceed maxSessions
+    const results = await Promise.allSettled([
+      connection.openSession(),
+      connection.openSession(),
+      connection.openSession(),
+    ])
+    const fulfilled = results.filter((r) => r.status === "fulfilled")
+    const rejected = results.filter((r) => r.status === "rejected")
+    expect(fulfilled).toHaveLength(2)
+    expect(rejected).toHaveLength(1)
     await connection.close()
   })
 

@@ -94,7 +94,8 @@ function createSqliteQueryHandle(
     }
     initialized = true
     try {
-      prepared = db.query(sql)
+      // Use prepare() instead of query() so concurrent handles with identical SQL don't share a cursor
+      prepared = db.prepare(sql)
       activeStatements.add(prepared)
       const names = prepared.columnNames
       if (names.length === 0) {

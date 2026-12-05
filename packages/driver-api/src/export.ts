@@ -1,4 +1,5 @@
-import { createWriteStream } from "node:fs"
+import { createWriteStream, renameSync, rmSync } from "node:fs"
+import { dirname, join } from "node:path"
 import type { CellValue, Column, QueryHandle, Row } from "./types.ts"
 
 export type ExportFormat = "csv" | "json" | "jsonl"
@@ -113,7 +114,11 @@ export async function exportQueryHandle(
 ): Promise<ExportResult> {
   const columns = await handle.columns()
   const batchSize = Math.max(1, options.batchSize ?? 1000)
-  const stream = createWriteStream(options.destinationPath, { encoding: "utf8" })
+  const tmpPath = join(
+    dirname(options.destinationPath),
+    `.rowhound-export-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
+  )
+  const stream = createWriteStream(tmpPath, { encoding: "utf8" })
 
   let streamError: Error | null = null
   stream.on("error", (err) => {
@@ -166,13 +171,18 @@ export async function exportQueryHandle(
     }
 
     await closeStream(stream)
+    renameSync(tmpPath, options.destinationPath)
     return {
       rowsWritten,
       destinationPath: options.destinationPath,
       format: options.format,
     }
   } catch (error) {
-    stream.destroy()
+    await new Promise<void>((resolve) => {
+      stream.once("close", resolve)
+      stream.destroy()
+    })
+    rmSync(tmpPath, { force: true })
     throw error
   }
 }

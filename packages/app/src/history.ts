@@ -67,18 +67,23 @@ function readUserVersion(db: Database): number {
 }
 
 function runMigrations(db: Database): void {
-  const current = readUserVersion(db)
-  for (const migration of MIGRATIONS) {
-    if (migration.version <= current) continue
-    db.run("BEGIN IMMEDIATE")
-    try {
+  db.run("BEGIN IMMEDIATE")
+  try {
+    const current = readUserVersion(db)
+    if (current > HISTORY_SCHEMA_VERSION) {
+      throw new Error(
+        `History database schema version (${current}) is newer than supported (${HISTORY_SCHEMA_VERSION})`,
+      )
+    }
+    for (const migration of MIGRATIONS) {
+      if (migration.version <= current) continue
       migration.up(db)
       db.run(`PRAGMA user_version = ${migration.version}`)
-      db.run("COMMIT")
-    } catch (error) {
-      db.run("ROLLBACK")
-      throw error
     }
+    db.run("COMMIT")
+  } catch (error) {
+    db.run("ROLLBACK")
+    throw error
   }
 }
 
@@ -88,8 +93,13 @@ export function openQueryHistory(dbPath: string): QueryHistoryStore {
   }
 
   const db = new Database(dbPath, { create: true })
-  db.run("PRAGMA busy_timeout = 5000")
-  runMigrations(db)
+  try {
+    db.run("PRAGMA busy_timeout = 5000")
+    runMigrations(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
 
   const insertStmt = db.query(`
     INSERT INTO query_history (connection_id, sql, started_at, duration_ms, row_count, status)
@@ -122,10 +132,10 @@ export function openQueryHistory(dbPath: string): QueryHistoryStore {
         params.push(options.connectionId)
       }
       if (options.query?.trim()) {
-        clauses.push("LOWER(sql) LIKE ? ESCAPE '\\'")
+        // SQLite LIKE is ASCII case-insensitive without breaking non-ASCII uppercase characters
+        clauses.push("sql LIKE ? ESCAPE '\\'")
         const escaped = options.query
           .trim()
-          .toLowerCase()
           .replaceAll("\\", "\\\\")
           .replaceAll("%", "\\%")
           .replaceAll("_", "\\_")
