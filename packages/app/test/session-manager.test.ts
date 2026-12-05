@@ -2,7 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DriverConnection } from "@rowhound/driver-api"
+import {
+  DriverConnection,
+  createDriverError,
+  serveDriver,
+  type Driver,
+  type TransactionState,
+  type WorkerLike,
+  type WorkerMessageTarget,
+} from "@rowhound/driver-api"
 import { TabSessionManager } from "../src/session-manager.ts"
 
 const sqliteWorkerUrl = new URL("../../driver-sqlite/src/worker.ts", import.meta.url).href
@@ -99,5 +107,101 @@ describe("TabSessionManager (#28)", () => {
     expect(manager.getTab("tab-1")?.lastError?.kind).toBe("connection-lost")
 
     await manager.closeTab("tab-1")
+  })
+
+  test("refuses commit() after a failing statement puts a manual transaction into failed state", async () => {
+    let txState: TransactionState = "idle"
+    const pgLikeDriver: Driver = {
+      id: "pg-like",
+      displayName: "PG Like",
+      connectionFields: [],
+      dialect: { base: "postgres", quoteIdentifier: (n) => `"${n}"` },
+      async connect() {
+        return {
+          introspect: {
+            schemas: async () => [],
+            objects: async () => [],
+            describe: async () => ({ columns: [], indexes: [], constraints: [] }),
+          },
+          execute(sql: string) {
+            return {
+              columns: async () => [],
+              fetch: async () => {
+                if (sql === "SELECT 1 / 0") {
+                  if (txState === "open") txState = "failed"
+                  throw createDriverError("other", "division by zero")
+                }
+                return null
+              },
+              rowsAffected: async () => {
+                if (sql === "BEGIN") txState = "open"
+                else if (sql === "ROLLBACK") txState = "idle"
+                return 0
+              },
+            }
+          },
+          transaction: async () => txState,
+          close: async () => {},
+        }
+      },
+    }
+
+    const createWorker = (): WorkerLike => {
+      let terminated = false
+      const hostListeners = new Set<(event: { data: unknown }) => void>()
+      const workerListeners = new Set<(event: { data: unknown }) => void>()
+      const target: WorkerMessageTarget = {
+        postMessage(msg) {
+          if (terminated) return
+          queueMicrotask(() => {
+            if (!terminated) for (const fn of hostListeners) fn({ data: msg })
+          })
+        },
+        addEventListener(type, fn) {
+          if (type === "message") workerListeners.add(fn)
+        },
+        removeEventListener(type, fn) {
+          if (type === "message") workerListeners.delete(fn)
+        },
+      }
+      serveDriver(pgLikeDriver, target)
+      return {
+        postMessage(msg) {
+          if (terminated) return
+          queueMicrotask(() => {
+            if (!terminated) for (const fn of workerListeners) fn({ data: msg })
+          })
+        },
+        terminate() {
+          terminated = true
+        },
+        addEventListener(type, fn) {
+          if (type === "message") hostListeners.add(fn as (event: { data: unknown }) => void)
+        },
+        removeEventListener(type, fn) {
+          if (type === "message") hostListeners.delete(fn as (event: { data: unknown }) => void)
+        },
+      }
+    }
+
+    const conn = new DriverConnection({ createWorker, config: {}, secrets: {} })
+    const manager = new TabSessionManager(conn)
+    await manager.openTab("tab-pg", "PG Tab")
+    manager.setCommitMode("tab-pg", "manual")
+
+    const h = await manager.execute("tab-pg", "SELECT 1 / 0")
+    await expect(h.fetch(1)).rejects.toMatchObject({ message: "division by zero" })
+    expect(manager.getTab("tab-pg")?.transactionState).toBe("failed")
+
+    // commit() refuses on a failed transaction instead of silently rolling back
+    await expect(manager.commit("tab-pg")).rejects.toMatchObject({ kind: "other" })
+    expect(manager.getTab("tab-pg")?.transactionState).toBe("failed")
+
+    // rollback() succeeds and restores idle state
+    await manager.rollback("tab-pg")
+    expect(manager.getTab("tab-pg")?.transactionState).toBe("idle")
+
+    await manager.closeTab("tab-pg")
+    await conn.close()
   })
 })

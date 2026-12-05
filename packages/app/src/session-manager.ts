@@ -44,6 +44,7 @@ interface InternalTabRecord {
   lastError: DriverError | null
   session: DriverSession | null
   closingPromise: Promise<void> | null
+  inFlightOps: number
 }
 
 export class TabSessionManager {
@@ -89,6 +90,7 @@ export class TabSessionManager {
       lastError: null,
       session: null,
       closingPromise: null,
+      inFlightOps: 0,
     }
     this.tabs.set(tabId, record)
 
@@ -131,17 +133,16 @@ export class TabSessionManager {
       }
 
       const rawHandle = await rec.session.execute(sql, params)
-      let inFlightOps = 0
-      // Wrap handle operations so running state, transaction state (including failed),
-      // hasUncommittedWrite, and connection-lost transitions reflect actual execution.
+      // Wrap handle operations so running state (counted per tab), transaction state
+      // (including failed), hasUncommittedWrite, and connection-lost transitions reflect actual execution.
       const wrap = <T>(op: () => Promise<T>): Promise<T> => {
-        inFlightOps += 1
+        rec.inFlightOps += 1
         if (rec.state !== "disconnected") {
           rec.state = "running"
         }
         return op().then(
           async (value) => {
-            inFlightOps -= 1
+            rec.inFlightOps = Math.max(0, rec.inFlightOps - 1)
             if (rec.session && rec.state !== "disconnected") {
               rec.transactionState =
                 (await rec.session.transaction().catch(() => null)) ?? rec.transactionState
@@ -150,14 +151,14 @@ export class TabSessionManager {
               } else if (rec.transactionState === "idle") {
                 rec.hasUncommittedWrite = false
               }
-              if (inFlightOps === 0) {
+              if (rec.inFlightOps === 0) {
                 rec.state = "ready"
               }
             }
             return value
           },
           async (err) => {
-            inFlightOps -= 1
+            rec.inFlightOps = Math.max(0, rec.inFlightOps - 1)
             if (isDriverError(err) && err.kind === "connection-lost") {
               this.handleConnectionLost(tabId, err)
             } else if (rec.session && rec.state !== "disconnected") {
@@ -166,7 +167,7 @@ export class TabSessionManager {
               rec.lastError = isDriverError(err)
                 ? err
                 : createDriverError("other", err instanceof Error ? err.message : String(err))
-              if (inFlightOps === 0) {
+              if (rec.inFlightOps === 0) {
                 rec.state = "ready"
               }
             }
@@ -183,7 +184,9 @@ export class TabSessionManager {
         cancel: () => rawHandle.cancel(),
       }
 
-      rec.state = "ready"
+      if (rec.inFlightOps === 0) {
+        rec.state = "ready"
+      }
       return wrapped
     } catch (error) {
       if (isDriverError(error) && error.kind === "connection-lost") {
@@ -285,6 +288,7 @@ export class TabSessionManager {
     rec.state = "disconnected"
     rec.transactionState = "idle"
     rec.hasUncommittedWrite = false
+    rec.inFlightOps = 0
     rec.transactionLost = hadOpenTx
     rec.lastError = error
     rec.closingPromise = oldSession ? oldSession.close().catch(() => undefined) : null
