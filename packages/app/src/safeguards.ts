@@ -70,7 +70,10 @@ export function describeBusyLock(
   }
 
   const holders = connectionTabs.filter(
-    (tab) => tab.tabId !== currentTabId && tab.transactionState === "open",
+    (tab) =>
+      tab.tabId !== currentTabId &&
+      (tab.transactionState === "open" || tab.transactionState === "failed") &&
+      tab.hasUncommittedWrite,
   )
 
   if (holders.length === 0) {

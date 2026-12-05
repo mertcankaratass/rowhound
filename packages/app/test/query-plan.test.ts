@@ -108,4 +108,39 @@ describe("parsePostgresQueryPlan (#27)", () => {
     expect(plan.root.isSlowest).toBe(false)
     expect(plan.root.children[0]?.isSlowest).toBe(true)
   })
+
+  test("accounts for parallel workers under Gather so parent selfTimeMs is not clamped to zero", () => {
+    const raw = [
+      {
+        Plan: {
+          "Node Type": "Gather",
+          "Workers Launched": 2,
+          "Startup Cost": 1000,
+          "Total Cost": 2000,
+          "Plan Rows": 1000,
+          "Actual Total Time": 50.0,
+          "Actual Loops": 1,
+          Plans: [
+            {
+              "Node Type": "Parallel Seq Scan",
+              "Relation Name": "big_table",
+              "Startup Cost": 0,
+              "Total Cost": 1000,
+              "Plan Rows": 1000,
+              "Actual Total Time": 20.0,
+              "Actual Loops": 3,
+            },
+          ],
+        },
+        "Execution Time": 50.5,
+      },
+    ]
+
+    const plan = parsePostgresQueryPlan(raw)
+    // 3 participants (leader + 2 workers), so Parallel Seq Scan wall time is 20 * (3 / 3) = 20ms,
+    // leaving Gather with 50 - 20 = 30ms self time (not 0!)
+    expect(plan.root.selfTimeMs).toBeCloseTo(30.0, 5)
+    expect(plan.root.isSlowest).toBe(true)
+    expect(plan.root.children[0]?.selfTimeMs).toBeCloseTo(20.0, 5)
+  })
 })

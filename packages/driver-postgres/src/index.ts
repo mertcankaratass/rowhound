@@ -623,8 +623,13 @@ export const postgresDriver: Driver = {
         explain: {
           label: "Query Plan",
           async run(querySql: string): Promise<unknown> {
-            const rows = await reserved.unsafe("EXPLAIN (FORMAT JSON) " + querySql)
-            return rows[0]?.["QUERY PLAN"] ?? rows
+            // Use cursor() to force PostgreSQL extended protocol so multi-statement inputs are rejected
+            for await (const batch of reserved
+              .unsafe("EXPLAIN (FORMAT JSON) " + querySql, [])
+              .cursor(1)) {
+              return batch[0]?.["QUERY PLAN"] ?? batch
+            }
+            return null
           },
         },
         explainAnalyze: {
@@ -636,10 +641,12 @@ export const postgresDriver: Driver = {
                 "EXPLAIN ANALYZE executes the query and is disabled on read-only connections",
               )
             }
-            const rows = await reserved.unsafe(
-              "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + querySql,
-            )
-            return rows[0]?.["QUERY PLAN"] ?? rows
+            for await (const batch of reserved
+              .unsafe("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + querySql, [])
+              .cursor(1)) {
+              return batch[0]?.["QUERY PLAN"] ?? batch
+            }
+            return null
           },
         },
         reservedKeywords: {

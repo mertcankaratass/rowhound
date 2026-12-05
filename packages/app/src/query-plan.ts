@@ -35,6 +35,8 @@ interface RawPgPlanNode {
   "Actual Rows"?: unknown
   "Actual Loops"?: unknown
   "Actual Total Time"?: unknown
+  "Workers Launched"?: unknown
+  "Parallel Aware"?: unknown
   Plans?: unknown
 }
 
@@ -42,9 +44,16 @@ function asNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null
 }
 
-function buildNode(raw: RawPgPlanNode): QueryPlanNode {
+function buildNode(raw: RawPgPlanNode, parallelParticipants = 1): QueryPlanNode {
+  const nodeType = typeof raw["Node Type"] === "string" ? raw["Node Type"] : "Unknown"
+  const workersLaunched = asNumber(raw["Workers Launched"]) ?? 0
+  const childParticipants =
+    (nodeType === "Gather" || nodeType === "Gather Merge") && workersLaunched > 0
+      ? workersLaunched + 1
+      : parallelParticipants
+
   const rawChildren = Array.isArray(raw.Plans) ? (raw.Plans as RawPgPlanNode[]) : []
-  const children = rawChildren.map(buildNode)
+  const children = rawChildren.map((child) => buildNode(child, childParticipants))
 
   const startupCost = asNumber(raw["Startup Cost"]) ?? 0
   const totalCost = asNumber(raw["Total Cost"]) ?? 0
@@ -55,8 +64,12 @@ function buildNode(raw: RawPgPlanNode): QueryPlanNode {
   const actualRows = asNumber(raw["Actual Rows"])
   const actualLoops = asNumber(raw["Actual Loops"])
   const perLoopTotalTime = asNumber(raw["Actual Total Time"])
+  // Under Gather / Gather Merge, Actual Loops counts parallel participants and Actual Total Time
+  // is the per-worker average; divide by parallelParticipants to keep wall-clock time comparable.
+  const effectiveLoops =
+    actualLoops !== null ? actualLoops / Math.max(1, parallelParticipants) : 1
   const actualTotalTimeMs =
-    perLoopTotalTime !== null ? perLoopTotalTime * (actualLoops ?? 1) : null
+    perLoopTotalTime !== null ? perLoopTotalTime * effectiveLoops : null
 
   let selfTimeMs: number | null = null
   if (actualTotalTimeMs !== null) {
@@ -65,7 +78,7 @@ function buildNode(raw: RawPgPlanNode): QueryPlanNode {
   }
 
   return {
-    nodeType: typeof raw["Node Type"] === "string" ? raw["Node Type"] : "Unknown",
+    nodeType,
     ...(typeof raw["Relation Name"] === "string" ? { relationName: raw["Relation Name"] } : {}),
     ...(typeof raw.Alias === "string" ? { alias: raw.Alias } : {}),
     ...(typeof raw["Index Name"] === "string" ? { indexName: raw["Index Name"] } : {}),

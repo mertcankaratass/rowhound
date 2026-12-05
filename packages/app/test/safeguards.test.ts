@@ -53,26 +53,38 @@ describe("evaluateQuerySafeguards (#29)", () => {
 })
 
 describe("describeBusyLock (#29)", () => {
-  test("names the other tab holding an open write transaction on the same connection", () => {
+  test("names other tabs with uncommitted writes (open or failed) and ignores read-only open tabs", () => {
     const message = describeBusyLock(
       { kind: "busy", message: "database is locked" },
-      "tab-2",
+      "tab-3",
       [
+        {
+          tabId: "tab-0",
+          title: "Read-only browser",
+          state: "ready",
+          commitMode: "manual",
+          transactionState: "open",
+          hasUncommittedWrite: false,
+          transactionLost: false,
+          lastError: null,
+        },
         {
           tabId: "tab-1",
           title: "Migration script",
           state: "ready",
           commitMode: "manual",
-          transactionState: "open",
+          transactionState: "failed",
+          hasUncommittedWrite: true,
           transactionLost: false,
           lastError: null,
         },
         {
-          tabId: "tab-2",
+          tabId: "tab-3",
           title: "Ad-hoc query",
           state: "ready",
           commitMode: "auto",
           transactionState: "idle",
+          hasUncommittedWrite: false,
           transactionLost: false,
           lastError: null,
         },
@@ -80,10 +92,11 @@ describe("describeBusyLock (#29)", () => {
     )
 
     expect(message).toContain("Migration script")
+    expect(message).not.toContain("Read-only browser")
     expect(message).toContain("open transaction")
   })
 
-  test("falls back to original error message when no other tab holds an open transaction", () => {
+  test("falls back to original error message when no other tab holds an open write transaction", () => {
     const message = describeBusyLock(
       { kind: "busy", message: "database is locked" },
       "tab-1",
@@ -94,6 +107,7 @@ describe("describeBusyLock (#29)", () => {
           state: "ready",
           commitMode: "auto",
           transactionState: "open",
+          hasUncommittedWrite: true,
           transactionLost: false,
           lastError: null,
         },

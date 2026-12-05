@@ -45,13 +45,14 @@ describe("TabSessionManager (#28)", () => {
     })
 
     // Setup table in auto-commit mode
-    await manager.execute("tab-1", "CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    await (await manager.execute("tab-1", "CREATE TABLE items (id INTEGER PRIMARY KEY)")).rowsAffected()
     expect(manager.getTab("tab-1")?.transactionState).toBe("idle")
 
     // Switch tab-1 to manual-commit mode: first statement automatically starts a transaction
     manager.setCommitMode("tab-1", "manual")
-    await manager.execute("tab-1", "INSERT INTO items VALUES (1)")
+    await (await manager.execute("tab-1", "INSERT INTO items VALUES (1)", { isWrite: true })).rowsAffected()
     expect(manager.getTab("tab-1")?.transactionState).toBe("open")
+    expect(manager.getTab("tab-1")?.hasUncommittedWrite).toBe(true)
 
     // Closing a tab with an open transaction requires confirmation
     expect(manager.checkClose("tab-1")).toEqual({
@@ -62,13 +63,14 @@ describe("TabSessionManager (#28)", () => {
     // Rollback closes the transaction cleanly
     await manager.rollback("tab-1")
     expect(manager.getTab("tab-1")?.transactionState).toBe("idle")
+    expect(manager.getTab("tab-1")?.hasUncommittedWrite).toBe(false)
     expect(manager.checkClose("tab-1")).toEqual({
       needsConfirmation: false,
       transactionState: "idle",
     })
 
     // Simulate connection-lost while a transaction is open -> records transactionLost and never auto-retries
-    await manager.execute("tab-1", "INSERT INTO items VALUES (2)")
+    await (await manager.execute("tab-1", "INSERT INTO items VALUES (2)", { isWrite: true })).rowsAffected()
     expect(manager.getTab("tab-1")?.transactionState).toBe("open")
     manager.handleConnectionLost("tab-1", { kind: "connection-lost", message: "sleep disconnect" })
 
@@ -83,8 +85,14 @@ describe("TabSessionManager (#28)", () => {
     expect(reconnected.transactionState).toBe("idle")
     expect(reconnected.transactionLost).toBe(false)
 
-    await manager.closeTab("tab-1")
+    // If reconnectTab fails (e.g. connection closed), tab returns to disconnected instead of staying connecting
     await manager.closeTab("tab-2")
     await conn.close()
+    manager.handleConnectionLost("tab-1", { kind: "connection-lost", message: "gone" })
+    await expect(manager.reconnectTab("tab-1")).rejects.toMatchObject({ kind: "connection-lost" })
+    expect(manager.getTab("tab-1")?.state).toBe("disconnected")
+    expect(manager.getTab("tab-1")?.lastError?.kind).toBe("connection-lost")
+
+    await manager.closeTab("tab-1")
   })
 })
