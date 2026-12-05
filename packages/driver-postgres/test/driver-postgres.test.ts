@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { runDriverConformance, type ConformanceFixture } from "@rowhound/driver-api"
 import {
   buildPostgresOptions,
+  createPgQueryHandle,
   mapPostgresError,
   parsePostgresUrl,
   postgresDriver,
@@ -142,6 +143,76 @@ describe("mapPostgresError", () => {
         message: "self-signed",
       },
     )
+  })
+})
+
+describe("createPgQueryHandle concurrency and early cancel", () => {
+  test("memoizes startIfNeeded so concurrent columns(), rowsAffected(), and fetch() send the query only once", async () => {
+    let unsafeCalls = 0
+    const fakeReserved = {
+      unsafe() {
+        unsafeCalls += 1
+        return {
+          values() {
+            return {
+              cancel: async () => {},
+              cursor() {
+                let yielded = false
+                return {
+                  [Symbol.asyncIterator]() {
+                    return {
+                      async next() {
+                        await new Promise((r) => setTimeout(r, 15))
+                        if (yielded) return { done: true, value: undefined }
+                        yielded = true
+                        const batch = [[1]] as unknown[][] & {
+                          columns?: Array<{ name: string; type: number }>
+                          count?: number
+                          state?: { status: string }
+                        }
+                        batch.columns = [{ name: "id", type: 23 }]
+                        batch.count = 1
+                        batch.state = { status: "I" }
+                        return { done: false, value: batch }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+
+    const handle = createPgQueryHandle(fakeReserved as never, "INSERT INTO t VALUES (1) RETURNING id", [], () => {})
+    const [cols, affected, rows] = await Promise.all([
+      handle.columns(),
+      handle.rowsAffected(),
+      handle.fetch(10),
+    ])
+
+    expect(unsafeCalls).toBe(1)
+    expect(cols).toEqual([{ name: "id", type: "23" }])
+    expect(affected).toBe(1)
+    expect(rows).toEqual([[{ kind: "integer", value: 1 }]])
+  })
+
+  test("early cancel before start prevents the query from running and rejects with cancelled", async () => {
+    let unsafeCalls = 0
+    const fakeReserved = {
+      unsafe() {
+        unsafeCalls += 1
+        throw new Error("should not be called")
+      },
+    }
+
+    const handle = createPgQueryHandle(fakeReserved as never, "DELETE FROM t", [], () => {})
+    await handle._cancel()
+
+    await expect(handle.columns()).rejects.toMatchObject({ kind: "cancelled" })
+    await expect(handle.fetch(10)).rejects.toMatchObject({ kind: "cancelled" })
+    expect(unsafeCalls).toBe(0)
   })
 })
 
