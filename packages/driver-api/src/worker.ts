@@ -44,8 +44,6 @@ export function serveDriver(driver: Driver, target: WorkerMessageTarget = global
             throw createDriverError("connection-lost", "Session is not connected")
           }
           const handle = session.execute(request.sql, request.params)
-          const columns = await handle.columns()
-          const rowsAffected = await handle.rowsAffected()
           const queryId = nextQueryId++
           queries.set(queryId, handle)
           send({
@@ -54,10 +52,30 @@ export function serveDriver(driver: Driver, target: WorkerMessageTarget = global
             result: {
               type: "execute",
               queryId,
-              columns,
-              rowsAffected,
             },
           })
+          return
+        }
+
+        case "columns": {
+          const handle = queries.get(request.queryId)
+          if (!handle) {
+            send({ id: request.id, ok: true, result: { type: "columns", columns: [] } })
+            return
+          }
+          const columns = await handle.columns()
+          send({ id: request.id, ok: true, result: { type: "columns", columns } })
+          return
+        }
+
+        case "rowsAffected": {
+          const handle = queries.get(request.queryId)
+          if (!handle) {
+            send({ id: request.id, ok: true, result: { type: "rowsAffected", rowsAffected: null } })
+            return
+          }
+          const rowsAffected = await handle.rowsAffected()
+          send({ id: request.id, ok: true, result: { type: "rowsAffected", rowsAffected } })
           return
         }
 

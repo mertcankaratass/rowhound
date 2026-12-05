@@ -28,7 +28,7 @@ export interface ConformanceFixture {
       indexName?: string
       foreignKeyColumn?: string
     }
-    setupTransactionTable: string
+    setupTransactionTable: string | string[]
     insertTxRow: (id: number) => string
     selectTxCount: string
     beginTransaction: string
@@ -223,7 +223,8 @@ export async function runDriverConformance(
     try {
       const session = await conn.openSession()
       for (const ddl of fixture.sql.setupIntrospection) {
-        await session.execute(ddl)
+        const h = await session.execute(ddl)
+        await h.rowsAffected()
       }
 
       const meta = await conn.metadata()
@@ -286,9 +287,14 @@ export async function runDriverConformance(
       const s1 = await conn.openSession()
       const s2 = await conn.openSession()
 
-      await s1.execute(fixture.sql.setupTransactionTable)
-      await s1.execute(fixture.sql.beginTransaction)
-      await s1.execute(fixture.sql.insertTxRow(1))
+      const setupStmts = Array.isArray(fixture.sql.setupTransactionTable)
+        ? fixture.sql.setupTransactionTable
+        : [fixture.sql.setupTransactionTable]
+      for (const stmt of setupStmts) {
+        await (await s1.execute(stmt)).rowsAffected()
+      }
+      await (await s1.execute(fixture.sql.beginTransaction)).rowsAffected()
+      await (await s1.execute(fixture.sql.insertTxRow(1))).rowsAffected()
 
       // Uncommitted insert in s1 must be invisible to s2
       const beforeCommit = await s2.execute(fixture.sql.selectTxCount)
@@ -299,7 +305,7 @@ export async function runDriverConformance(
       }
       assert(countBefore === 0, `Expected 0 rows visible in s2 before commit, got ${countBefore}`)
 
-      await s1.execute(fixture.sql.commitTransaction)
+      await (await s1.execute(fixture.sql.commitTransaction)).rowsAffected()
 
       // After commit, s2 sees the row
       const afterCommit = await s2.execute(fixture.sql.selectTxCount)
@@ -332,13 +338,13 @@ export async function runDriverConformance(
       }
       assert(initial === "idle", `Expected initial transaction state "idle", got "${initial}"`)
 
-      await session.execute(fixture.sql.beginTransaction)
+      await (await session.execute(fixture.sql.beginTransaction)).rowsAffected()
       const opened = await session.transaction()
       assert(opened === "open", `Expected transaction state "open" after BEGIN, got "${opened}"`)
 
       if (fixture.sql.failTransaction) {
         try {
-          await session.execute(fixture.sql.failTransaction)
+          await (await session.execute(fixture.sql.failTransaction)).fetch(1)
         } catch {
           // expected error inside transaction
         }
@@ -349,7 +355,7 @@ export async function runDriverConformance(
         )
       }
 
-      await session.execute(fixture.sql.rollbackTransaction)
+      await (await session.execute(fixture.sql.rollbackTransaction)).rowsAffected()
       const rolledBack = await session.transaction()
       assert(
         rolledBack === "idle",

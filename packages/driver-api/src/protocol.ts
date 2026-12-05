@@ -25,6 +25,14 @@ export type WorkerRequestPayload =
       params?: unknown[]
     }
   | {
+      type: "columns"
+      queryId: number
+    }
+  | {
+      type: "rowsAffected"
+      queryId: number
+    }
+  | {
       type: "fetch"
       queryId: number
       maxRows: number
@@ -61,7 +69,13 @@ export type WorkerResult =
   | {
       type: "execute"
       queryId: number
+    }
+  | {
+      type: "columns"
       columns: Column[]
+    }
+  | {
+      type: "rowsAffected"
       rowsAffected: number | null
     }
   | {

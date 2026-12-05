@@ -55,10 +55,14 @@ export interface BuildSshArgsInput {
 }
 
 export function buildSshArgs(input: BuildSshArgsInput): string[] {
+  const remoteHost =
+    input.remoteHost.includes(":") && !input.remoteHost.startsWith("[")
+      ? `[${input.remoteHost}]`
+      : input.remoteHost
   const args: string[] = [
     "-N",
     "-L",
-    `127.0.0.1:${input.localPort}:${input.remoteHost}:${input.remotePort}`,
+    `127.0.0.1:${input.localPort}:${remoteHost}:${input.remotePort}`,
     "-o",
     "ExitOnForwardFailure=yes",
     "-o",
@@ -80,7 +84,7 @@ export function buildSshArgs(input: BuildSshArgsInput): string[] {
   }
 
   const target = input.sshUser ? `${input.sshUser}@${input.sshHost}` : input.sshHost
-  args.push(target)
+  args.push("--", target)
   return args
 }
 
@@ -134,14 +138,20 @@ export function allocateFreePort(): Promise<number> {
   })
 }
 
-function createAskpassHelper(secret: string): { scriptPath: string; cleanup: () => void } {
+function createAskpassHelper(_secret: string): { scriptPath: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "rowhound-askpass-"))
   if (process.platform === "win32") {
-    const scriptPath = join(dir, "askpass.cmd")
-    // Read secret from environment variable so it is not written verbatim into the script body
-    writeFileSync(scriptPath, "@echo off\r\necho %ROWHOUND_SSH_SECRET%\r\n", { mode: 0o700 })
+    // Use PowerShell to write the env var directly to stdout without cmd.exe metacharacter expansion
+    const ps1Path = join(dir, "askpass.ps1")
+    const cmdPath = join(dir, "askpass.cmd")
+    writeFileSync(ps1Path, "[Console]::Out.Write($env:ROWHOUND_SSH_SECRET)\r\n", { mode: 0o700 })
+    writeFileSync(
+      cmdPath,
+      `@powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ps1Path}"\r\n`,
+      { mode: 0o700 },
+    )
     return {
-      scriptPath,
+      scriptPath: cmdPath,
       cleanup: () => rmSync(dir, { recursive: true, force: true }),
     }
   }

@@ -67,7 +67,7 @@ export class DriverSession {
   constructor(
     private readonly options: {
       createWorker: () => WorkerLike
-      config: Record<string, string>
+      resolveConfig: () => Promise<Record<string, string>>
       secrets: Record<string, string>
       readOnly: boolean
       onClose: () => void
@@ -108,6 +108,7 @@ export class DriverSession {
       throw createDriverError("connection-lost", "Session is closed")
     }
     this.lost = false
+    const config = await this.options.resolveConfig()
     const worker = this.options.createWorker()
     this.worker = worker
 
@@ -122,11 +123,10 @@ export class DriverSession {
       if (response.ok) {
         entry.resolve(response.result)
       } else {
-        if (response.error.kind === "connection-lost") {
-          this.lost = true
-          this.options.onConnectionLost?.(this, response.error)
-        }
         entry.reject(response.error)
+        if (response.error.kind === "connection-lost") {
+          this.handleWorkerLoss(response.error)
+        }
       }
     }
 
@@ -144,7 +144,7 @@ export class DriverSession {
     try {
       const result = (await this.send({
         type: "connect",
-        config: this.options.config,
+        config,
         secrets: this.options.secrets,
         readOnly: this.options.readOnly,
       })) as Extract<WorkerResult, { type: "connect" }>
@@ -164,10 +164,22 @@ export class DriverSession {
       params,
     })) as Extract<WorkerResult, { type: "execute" }>
 
-    const { queryId, columns, rowsAffected } = result
+    const { queryId } = result
     return {
-      columns: async () => columns,
-      rowsAffected: async () => rowsAffected,
+      columns: async () => {
+        const res = (await this.send({
+          type: "columns",
+          queryId,
+        })) as Extract<WorkerResult, { type: "columns" }>
+        return res.columns
+      },
+      rowsAffected: async () => {
+        const res = (await this.send({
+          type: "rowsAffected",
+          queryId,
+        })) as Extract<WorkerResult, { type: "rowsAffected" }>
+        return res.rowsAffected
+      },
       fetch: async (maxRows: number) => {
         const res = (await this.send({
           type: "fetch",
@@ -265,6 +277,7 @@ export class DriverSession {
 
 export class DriverConnection {
   private readonly sessions = new Set<DriverSession>()
+  private pendingSessionOpens = 0
   private metadataSession: DriverSession | null = null
   private metadataConnecting: Promise<DriverSession> | null = null
   private tunnel: SshTunnelHandle | null = null
@@ -344,17 +357,17 @@ export class DriverConnection {
     if (this.closed) {
       throw createDriverError("connection-lost", "Connection is closed")
     }
-    if (this.sessions.size >= this.maxSessions) {
+    if (this.sessions.size + this.pendingSessionOpens >= this.maxSessions) {
       throw createDriverError(
         "busy",
         `Maximum open sessions (${this.maxSessions}) reached for this connection`,
       )
     }
 
-    const sessionConfig = await this.resolveSessionConfig()
+    this.pendingSessionOpens += 1
     const session = new DriverSession({
       createWorker: this.options.createWorker,
-      config: sessionConfig,
+      resolveConfig: () => this.resolveSessionConfig(),
       secrets: this.options.secrets,
       readOnly: this.options.readOnly ?? false,
       onClose: () => {
@@ -363,17 +376,19 @@ export class DriverConnection {
       onConnectionLost: this.options.onConnectionLost,
     })
 
-    this.sessions.add(session)
     try {
       await session.connect()
       if (this.closed) {
         await session.close()
         throw createDriverError("connection-lost", "Connection is closed")
       }
+      this.sessions.add(session)
       return session
     } catch (error) {
       this.sessions.delete(session)
       throw error
+    } finally {
+      this.pendingSessionOpens -= 1
     }
   }
 
@@ -389,10 +404,9 @@ export class DriverConnection {
     }
 
     const connectPromise = (async () => {
-      const sessionConfig = await this.resolveSessionConfig()
       const session = new DriverSession({
         createWorker: this.options.createWorker,
-        config: sessionConfig,
+        resolveConfig: () => this.resolveSessionConfig(),
         secrets: this.options.secrets,
         readOnly: true,
         onClose: () => {
