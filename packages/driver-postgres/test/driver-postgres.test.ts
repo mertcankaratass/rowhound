@@ -214,6 +214,60 @@ describe("createPgQueryHandle concurrency and early cancel", () => {
     await expect(handle.fetch(10)).rejects.toMatchObject({ kind: "cancelled" })
     expect(unsafeCalls).toBe(0)
   })
+
+  test("marks open transaction as failed on statement error, but not on cancelled or connection-lost", async () => {
+    let txState: "idle" | "open" | "failed" = "open"
+    const onError = (err: { kind: string }) => {
+      if (txState === "open" && err.kind !== "cancelled" && err.kind !== "connection-lost") {
+        txState = "failed"
+      }
+    }
+
+    const makeFailingReserved = (errObj: Record<string, unknown>) => ({
+      unsafe() {
+        return {
+          values() {
+            return {
+              cancel: async () => {},
+              cursor() {
+                return {
+                  [Symbol.asyncIterator]() {
+                    return {
+                      async next() {
+                        throw errObj
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      },
+    })
+
+    // Cancelled error does not flip open -> failed
+    const cancelledHandle = createPgQueryHandle(
+      makeFailingReserved({ code: "57014", message: "canceling statement" }) as never,
+      "SELECT pg_sleep(10)",
+      [],
+      () => {},
+      onError,
+    )
+    await expect(cancelledHandle.fetch(1)).rejects.toMatchObject({ kind: "cancelled" })
+    expect(txState).toBe("open")
+
+    // Statement error (division by zero) inside open transaction transitions to failed
+    const failingHandle = createPgQueryHandle(
+      makeFailingReserved({ code: "22012", message: "division by zero" }) as never,
+      "SELECT 1 / 0",
+      [],
+      () => {},
+      onError,
+    )
+    await expect(failingHandle.fetch(1)).rejects.toMatchObject({ kind: "other" })
+    expect(txState).toBe("failed")
+  })
 })
 
 const pgUrl = process.env.ROWHOUND_PG_URL
