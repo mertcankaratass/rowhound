@@ -621,10 +621,22 @@ export const postgresDriver: Driver = {
         explain: {
           label: "Query Plan",
           async run(querySql: string): Promise<unknown> {
-            const prefix = options.readOnly
-              ? "EXPLAIN (FORMAT JSON) "
-              : "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-            const rows = await reserved.unsafe(prefix + querySql)
+            const rows = await reserved.unsafe("EXPLAIN (FORMAT JSON) " + querySql)
+            return rows[0]?.["QUERY PLAN"] ?? rows
+          },
+        },
+        explainAnalyze: {
+          label: "Query Plan (ANALYZE)",
+          async run(querySql: string): Promise<unknown> {
+            if (options.readOnly) {
+              throw createDriverError(
+                "other",
+                "EXPLAIN ANALYZE executes the query and is disabled on read-only connections",
+              )
+            }
+            const rows = await reserved.unsafe(
+              "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + querySql,
+            )
             return rows[0]?.["QUERY PLAN"] ?? rows
           },
         },
