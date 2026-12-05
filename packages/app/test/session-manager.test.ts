@@ -50,7 +50,12 @@ describe("TabSessionManager (#28)", () => {
 
     // Switch tab-1 to manual-commit mode: first statement automatically starts a transaction
     manager.setCommitMode("tab-1", "manual")
-    await (await manager.execute("tab-1", "INSERT INTO items VALUES (1)", { isWrite: true })).rowsAffected()
+    const insertHandle = await manager.execute("tab-1", "INSERT INTO items VALUES (1)", {
+      isWrite: true,
+    })
+    // Before the lazy handle executes, hasUncommittedWrite is still false
+    expect(manager.getTab("tab-1")?.hasUncommittedWrite).toBe(false)
+    await insertHandle.rowsAffected()
     expect(manager.getTab("tab-1")?.transactionState).toBe("open")
     expect(manager.getTab("tab-1")?.hasUncommittedWrite).toBe(true)
 

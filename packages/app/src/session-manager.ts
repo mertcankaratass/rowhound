@@ -131,11 +131,17 @@ export class TabSessionManager {
       }
 
       const rawHandle = await rec.session.execute(sql, params)
-      // Wrap handle operations so connection-lost errors during fetch/columns/rowsAffected/export
-      // transition the tab to disconnected and set transactionLost when appropriate.
-      const wrap = <T>(op: () => Promise<T>): Promise<T> =>
-        op().then(
+      let inFlightOps = 0
+      // Wrap handle operations so running state, transaction state (including failed),
+      // hasUncommittedWrite, and connection-lost transitions reflect actual execution.
+      const wrap = <T>(op: () => Promise<T>): Promise<T> => {
+        inFlightOps += 1
+        if (rec.state !== "disconnected") {
+          rec.state = "running"
+        }
+        return op().then(
           async (value) => {
+            inFlightOps -= 1
             if (rec.session && rec.state !== "disconnected") {
               rec.transactionState =
                 (await rec.session.transaction().catch(() => null)) ?? rec.transactionState
@@ -144,16 +150,30 @@ export class TabSessionManager {
               } else if (rec.transactionState === "idle") {
                 rec.hasUncommittedWrite = false
               }
+              if (inFlightOps === 0) {
+                rec.state = "ready"
+              }
             }
             return value
           },
-          (err) => {
+          async (err) => {
+            inFlightOps -= 1
             if (isDriverError(err) && err.kind === "connection-lost") {
               this.handleConnectionLost(tabId, err)
+            } else if (rec.session && rec.state !== "disconnected") {
+              rec.transactionState =
+                (await rec.session.transaction().catch(() => null)) ?? rec.transactionState
+              rec.lastError = isDriverError(err)
+                ? err
+                : createDriverError("other", err instanceof Error ? err.message : String(err))
+              if (inFlightOps === 0) {
+                rec.state = "ready"
+              }
             }
             throw err
           },
         )
+      }
 
       const wrapped: DriverQueryHandle = {
         columns: () => wrap(() => rawHandle.columns()),
@@ -164,9 +184,6 @@ export class TabSessionManager {
       }
 
       rec.state = "ready"
-      if (rec.transactionState === "open" && isWrite) {
-        rec.hasUncommittedWrite = true
-      }
       return wrapped
     } catch (error) {
       if (isDriverError(error) && error.kind === "connection-lost") {
@@ -189,6 +206,12 @@ export class TabSessionManager {
     const rec = this.requireTab(tabId)
     if (!rec.session || rec.state === "disconnected") {
       throw createDriverError("connection-lost", `Tab "${rec.title}" is disconnected`)
+    }
+    if (rec.transactionState === "failed") {
+      throw createDriverError(
+        "other",
+        "Transaction is in a failed state and must be rolled back instead of committed",
+      )
     }
     try {
       await (await rec.session.execute("COMMIT")).rowsAffected()
