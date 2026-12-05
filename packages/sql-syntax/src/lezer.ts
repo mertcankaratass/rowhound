@@ -133,21 +133,65 @@ function mapNodeNameToTokenKind(nodeName: string): TokenKind | null {
   }
 }
 
+const READ_ONLY_PRAGMAS = new Set([
+  "TABLE_INFO",
+  "TABLE_XINFO",
+  "INDEX_LIST",
+  "INDEX_INFO",
+  "INDEX_XINFO",
+  "FOREIGN_KEY_LIST",
+  "DATABASE_LIST",
+  "COLLATION_LIST",
+  "FUNCTION_LIST",
+  "MODULE_LIST",
+  "PRAGMA_LIST",
+  "COMPILE_OPTIONS",
+  "INTEGRITY_CHECK",
+  "QUICK_CHECK",
+  "FOREIGN_KEY_CHECK",
+])
+
 function classifyStatement(text: string, tokens: TokenSpan[]): StatementKind {
   const significant = tokens.filter((t) => t.kind !== "comment")
   if (significant.length === 0) return "unknown"
 
-  const wordAt = (index: number) => {
+  const sliceAt = (index: number) => {
     const tok = significant[index]
-    return tok ? text.slice(tok.from, tok.to).toUpperCase() : ""
+    return tok ? text.slice(tok.from, tok.to) : ""
   }
+  const wordAt = (index: number) => sliceAt(index).toUpperCase()
 
   const first = wordAt(0)
 
   if (first === "PRAGMA") {
+    // Handle optional schema prefix: PRAGMA main.journal_mode(WAL)
+    let nameIdx = 1
+    if (sliceAt(nameIdx + 1) === ".") {
+      nameIdx += 2
+    }
+    const pragmaName = wordAt(nameIdx)
+    for (let i = nameIdx + 1; i < significant.length; i++) {
+      const s = sliceAt(i)
+      if (s === "=") return "write"
+      if (s === "(") {
+        // Function-call form PRAGMA name(arg) sets the pragma unless it's a known read-only introspection pragma
+        return READ_ONLY_PRAGMAS.has(pragmaName) ? "read" : "write"
+      }
+    }
+    return "read"
+  }
+
+  if (first === "SELECT") {
+    let parenDepth = 0
     for (let i = 1; i < significant.length; i++) {
-      const slice = text.slice(significant[i]!.from, significant[i]!.to)
-      if (slice === "=") return "write"
+      const s = sliceAt(i)
+      if (s === "(") {
+        parenDepth++
+      } else if (s === ")") {
+        parenDepth = Math.max(0, parenDepth - 1)
+      } else if (parenDepth === 0 && s.toUpperCase() === "INTO") {
+        return "write"
+      }
     }
     return "read"
   }
@@ -166,11 +210,11 @@ function classifyStatement(text: string, tokens: TokenSpan[]): StatementKind {
         idx++
         continue
       }
-      if (text.slice(significant[idx]!.from, significant[idx]!.to) === "(") {
+      if (sliceAt(idx) === "(") {
         let depth = 1
         idx++
         while (idx < significant.length && depth > 0) {
-          const ch = text.slice(significant[idx]!.from, significant[idx]!.to)
+          const ch = sliceAt(idx)
           if (ch === "(") depth++
           else if (ch === ")") depth--
           else if (ch.toUpperCase() === "ANALYZE" || ch.toUpperCase() === "ANALYSE") {
@@ -188,21 +232,18 @@ function classifyStatement(text: string, tokens: TokenSpan[]): StatementKind {
   }
 
   if (first === "WITH") {
+    let sawRead = false
     for (let i = 1; i < significant.length; i++) {
       const tok = significant[i]!
       if (tok.kind === "keyword" || tok.kind === "identifier") {
+        // Skip function calls like replace(col, 'a', 'b')
+        if (sliceAt(i + 1) === "(") continue
         const w = text.slice(tok.from, tok.to).toUpperCase()
         if (WRITE_VERBS.has(w)) return "write"
+        if (READ_VERBS.has(w)) sawRead = true
       }
     }
-    for (let i = 1; i < significant.length; i++) {
-      const tok = significant[i]!
-      if (tok.kind === "keyword" || tok.kind === "identifier") {
-        const w = text.slice(tok.from, tok.to).toUpperCase()
-        if (READ_VERBS.has(w)) return "read"
-      }
-    }
-    return "unknown"
+    return sawRead ? "read" : "unknown"
   }
 
   if (WRITE_VERBS.has(first)) return "write"
@@ -256,14 +297,18 @@ export function createSqlDocument(dialect: SqlDialect, initialText = ""): SqlDoc
     let sliceTokens: TokenSpan[] = []
 
     let beginEndDepth = 0
+    let caseDepth = 0
     let isTriggerStmt = false
+    let isPgRoutineStmt = false
 
     const flush = (sliceEnd: number) => {
       const nonComment = sliceTokens.filter((t) => t.kind !== "comment")
       if (nonComment.length === 0) {
         sliceTokens = []
         beginEndDepth = 0
+        caseDepth = 0
         isTriggerStmt = false
+        isPgRoutineStmt = false
         return
       }
       const raw = currentText.slice(sliceStart, sliceEnd)
@@ -281,25 +326,50 @@ export function createSqlDocument(dialect: SqlDialect, initialText = ""): SqlDoc
       }
       sliceTokens = []
       beginEndDepth = 0
+      caseDepth = 0
       isTriggerStmt = false
+      isPgRoutineStmt = false
     }
 
-    for (const token of allTokens) {
+    for (let i = 0; i < allTokens.length; i++) {
+      const token = allTokens[i]!
       const text = currentText.slice(token.from, token.to)
       if (token.kind === "keyword") {
         const upper = text.toUpperCase()
-        if (upper === "TRIGGER") {
+        if (upper === "TRIGGER" || upper === "FUNCTION" || upper === "PROCEDURE") {
           const firstNonComment = sliceTokens.find((t) => t.kind !== "comment")
           if (
             firstNonComment &&
             currentText.slice(firstNonComment.from, firstNonComment.to).toUpperCase() === "CREATE"
           ) {
-            isTriggerStmt = true
+            if (upper === "TRIGGER") isTriggerStmt = true
+            else if (dialect.base === "postgres") isPgRoutineStmt = true
           }
-        } else if (isTriggerStmt && upper === "BEGIN") {
-          beginEndDepth++
-        } else if (isTriggerStmt && upper === "END" && beginEndDepth > 0) {
-          beginEndDepth--
+        } else if (upper === "BEGIN") {
+          if (isTriggerStmt) {
+            beginEndDepth++
+          } else if (isPgRoutineStmt) {
+            // PostgreSQL SQL-standard function/procedure body: BEGIN ATOMIC ... END
+            let nextIdx = i + 1
+            while (nextIdx < allTokens.length && allTokens[nextIdx]!.kind === "comment") {
+              nextIdx++
+            }
+            const nextTok = allTokens[nextIdx]
+            if (
+              nextTok &&
+              currentText.slice(nextTok.from, nextTok.to).toUpperCase() === "ATOMIC"
+            ) {
+              beginEndDepth++
+            }
+          }
+        } else if (beginEndDepth > 0 && upper === "CASE") {
+          caseDepth++
+        } else if (beginEndDepth > 0 && upper === "END") {
+          if (caseDepth > 0) {
+            caseDepth--
+          } else {
+            beginEndDepth--
+          }
         }
       }
       if (token.kind === "punctuation" && text === ";" && beginEndDepth === 0) {

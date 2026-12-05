@@ -205,4 +205,50 @@ describe("sql-syntax statement kinds", () => {
     expect(inc.tokens()).toEqual(fresh.tokens())
     expect(inc.statements()).toEqual(fresh.statements())
   })
+
+  it("handles CASE inside CREATE TRIGGER, PostgreSQL BEGIN ATOMIC, PRAGMA(arg), SELECT INTO, and WITH replace()", () => {
+    // 1. Trigger with CASE ... END inside BEGIN ... END
+    const triggerCase =
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = CASE WHEN 1 THEN 1 END; END; SELECT 1"
+    const triggerDoc = createSqlDocument(sqliteDialect, triggerCase)
+    expect(triggerDoc.statements()).toHaveLength(2)
+    expect(triggerDoc.statements()[0]?.text).toBe(
+      "CREATE TRIGGER t AFTER INSERT ON a BEGIN UPDATE b SET x = CASE WHEN 1 THEN 1 END; END",
+    )
+    expect(triggerDoc.statements()[1]?.text).toBe("SELECT 1")
+
+    // 2. PostgreSQL BEGIN ATOMIC function body
+    const atomicFn =
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 3"
+    const atomicDoc = createSqlDocument(pgDialect, atomicFn)
+    expect(atomicDoc.statements()).toHaveLength(2)
+    expect(atomicDoc.statements()[0]?.text).toBe(
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END",
+    )
+    expect(atomicDoc.statements()[1]?.text).toBe("SELECT 3")
+
+    // 3. PRAGMA name(arg) setter is write, introspection pragma is read
+    expect(createSqlDocument(sqliteDialect, "PRAGMA journal_mode(WAL)").statements()[0]?.kind).toBe(
+      "write",
+    )
+    expect(createSqlDocument(sqliteDialect, "PRAGMA user_version(5)").statements()[0]?.kind).toBe(
+      "write",
+    )
+    expect(createSqlDocument(sqliteDialect, "PRAGMA table_info(users)").statements()[0]?.kind).toBe(
+      "read",
+    )
+
+    // 4. PostgreSQL SELECT ... INTO is write
+    expect(
+      createSqlDocument(pgDialect, "SELECT * INTO new_table FROM users").statements()[0]?.kind,
+    ).toBe("write")
+
+    // 5. WITH containing replace() function call is still read
+    expect(
+      createSqlDocument(
+        pgDialect,
+        "WITH c AS (SELECT replace(name, 'a', 'b') FROM users) SELECT * FROM c",
+      ).statements()[0]?.kind,
+    ).toBe("read")
+  })
 })
