@@ -14,10 +14,17 @@ function makeTempDbPath(name = "test.sqlite"): string {
   return join(dir, name)
 }
 
-afterEach(() => {
+afterEach(async () => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
-    rmSync(dir, { recursive: true, force: true })
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        rmSync(dir, { recursive: true, force: true })
+        break
+      } catch {
+        await new Promise((r) => setTimeout(r, 30))
+      }
+    }
   }
 })
 

@@ -280,11 +280,11 @@ function mapTransactionStatus(status: string | undefined): TransactionState {
   return "idle"
 }
 
-interface InternalPgQueryHandle extends QueryHandle {
+export interface InternalPgQueryHandle extends QueryHandle {
   _cancel(): Promise<void>
 }
 
-function createPgQueryHandle(
+export function createPgQueryHandle(
   reserved: postgres.ReservedSql<{ bigint: bigint }>,
   sqlText: string,
   params: unknown[] | undefined,
@@ -295,41 +295,54 @@ function createPgQueryHandle(
   let cols: Column[] | null = null
   let affected: number | null = null
   let exhausted = false
+  let cancelled = false
   let buffered: Row[] = []
+  let startPromise: Promise<void> | null = null
 
-  const startIfNeeded = async (batchSize: number) => {
-    if (cols !== null) return
-    try {
-      const q = reserved.unsafe(sqlText, (params ?? []) as postgres.SerializableParameter[]).values()
-      pending = q
-      const iter = q.cursor(Math.max(1, batchSize))[Symbol.asyncIterator]()
-      iterator = iter
-      const first = await iter.next()
-      const meta = (first.value as unknown as {
-        columns?: Array<{ name: string; type: number }>
-        count?: number | null
-        state?: { status?: string }
-      }) ?? {}
-      onStatus(meta.state?.status)
-      if (Array.isArray(meta.columns)) {
-        cols = meta.columns.map((c) => ({ name: c.name, type: String(c.type) }))
-      } else {
-        cols = []
-      }
-      if (typeof meta.count === "number") {
-        affected = meta.count
-      }
-      if (first.done) {
+  const startIfNeeded = (batchSize: number): Promise<void> => {
+    if (cancelled) {
+      return Promise.reject(createDriverError("cancelled", "Query cancelled"))
+    }
+    if (startPromise) {
+      return startPromise
+    }
+    startPromise = (async () => {
+      try {
+        const q = reserved
+          .unsafe(sqlText, (params ?? []) as postgres.SerializableParameter[])
+          .values()
+        pending = q
+        const iter = q.cursor(Math.max(1, batchSize))[Symbol.asyncIterator]()
+        iterator = iter
+        const first = await iter.next()
+        const meta =
+          (first.value as unknown as {
+            columns?: Array<{ name: string; type: number }>
+            count?: number | null
+            state?: { status?: string }
+          }) ?? {}
+        onStatus(meta.state?.status)
+        if (Array.isArray(meta.columns)) {
+          cols = meta.columns.map((c) => ({ name: c.name, type: String(c.type) }))
+        } else {
+          cols = []
+        }
+        if (typeof meta.count === "number") {
+          affected = meta.count
+        }
+        if (first.done) {
+          exhausted = true
+          iterator = null
+        } else if (Array.isArray(first.value) && first.value.length > 0) {
+          buffered = first.value.map((row) => row.map((cell) => encodeValue(cell)))
+        }
+      } catch (error) {
         exhausted = true
         iterator = null
-      } else if (Array.isArray(first.value) && first.value.length > 0) {
-        buffered = first.value.map((row) => row.map((cell) => encodeValue(cell)))
+        throw mapPostgresError(error)
       }
-    } catch (error) {
-      exhausted = true
-      iterator = null
-      throw mapPostgresError(error)
-    }
+    })()
+    return startPromise
   }
 
   return {
@@ -340,6 +353,9 @@ function createPgQueryHandle(
     async fetch(maxRows: number): Promise<Row[] | null> {
       const limit = Math.max(1, maxRows)
       await startIfNeeded(limit)
+      if (cancelled) {
+        throw createDriverError("cancelled", "Query cancelled")
+      }
       if (buffered.length > 0) {
         const out = buffered.splice(0, limit)
         return out
@@ -373,6 +389,8 @@ function createPgQueryHandle(
       return affected
     },
     async _cancel(): Promise<void> {
+      cancelled = true
+      exhausted = true
       if (pending) {
         await pending.cancel()
       }
