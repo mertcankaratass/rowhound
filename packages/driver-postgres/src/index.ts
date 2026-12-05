@@ -289,6 +289,7 @@ export function createPgQueryHandle(
   sqlText: string,
   params: unknown[] | undefined,
   onStatus: (status: string | undefined) => void,
+  onError?: (error: DriverError) => void,
 ): InternalPgQueryHandle {
   let pending: { cancel(): Promise<void> } | null = null
   let iterator: AsyncIterator<unknown[][]> | null = null
@@ -339,7 +340,9 @@ export function createPgQueryHandle(
       } catch (error) {
         exhausted = true
         iterator = null
-        throw mapPostgresError(error)
+        const mapped = mapPostgresError(error)
+        onError?.(mapped)
+        throw mapped
       }
     })()
     return startPromise
@@ -381,7 +384,9 @@ export function createPgQueryHandle(
       } catch (error) {
         exhausted = true
         iterator = null
-        throw mapPostgresError(error)
+        const mapped = mapPostgresError(error)
+        onError?.(mapped)
+        throw mapped
       }
     },
     async rowsAffected(): Promise<number | null> {
@@ -627,9 +632,19 @@ export const postgresDriver: Driver = {
     return {
       introspect,
       execute(querySql: string, params?: unknown[]): QueryHandle {
-        return createPgQueryHandle(reserved, querySql, params, (status) => {
-          if (status) txState = mapTransactionStatus(status)
-        })
+        return createPgQueryHandle(
+          reserved,
+          querySql,
+          params,
+          (status) => {
+            if (status) txState = mapTransactionStatus(status)
+          },
+          (err) => {
+            if (txState === "open" && err.kind !== "cancelled" && err.kind !== "connection-lost") {
+              txState = "failed"
+            }
+          },
+        )
       },
       async cancel(handle: QueryHandle): Promise<void> {
         await (handle as InternalPgQueryHandle)._cancel?.()
