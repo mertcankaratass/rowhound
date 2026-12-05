@@ -199,15 +199,17 @@ describe("sqliteDriver", () => {
     })
 
     const session = await connection.openSession()
-    await session.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+    await (await session.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")).rowsAffected()
     const ins = await session.execute("INSERT INTO notes (body) VALUES (?), (?)", ["one", "two"])
     expect(await ins.rowsAffected()).toBe(2)
 
-    const sel = await session.execute("SELECT id, body FROM notes ORDER BY id")
-    expect(await sel.fetch(10)).toEqual([
-      [{ kind: "integer", value: 1 }, { kind: "text", value: "one" }],
-      [{ kind: "integer", value: 2 }, { kind: "text", value: "two" }],
-    ])
+    // Two concurrent handles on the exact same SQL do not clobber each other's cursor
+    const selA = await session.execute("SELECT id, body FROM notes ORDER BY id")
+    const selB = await session.execute("SELECT id, body FROM notes ORDER BY id")
+    expect(await selA.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
+    expect(await selB.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
+    expect(await selA.fetch(10)).toEqual([[{ kind: "integer", value: 2 }, { kind: "text", value: "two" }]])
+    expect(await selB.fetch(10)).toEqual([[{ kind: "integer", value: 2 }, { kind: "text", value: "two" }]])
 
     const meta = await connection.metadata()
     const objs = await meta.introspect.objects("main")

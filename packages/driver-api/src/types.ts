@@ -157,11 +157,8 @@ export function encodeValue(value: unknown): CellValue {
     return { kind: "integer", value: value.toString() }
   }
   if (typeof value === "number") {
-    if (Number.isInteger(value)) {
-      if (Number.isSafeInteger(value)) {
-        return { kind: "integer", value }
-      }
-      return { kind: "integer", value: Math.trunc(value).toString() }
+    if (Number.isSafeInteger(value)) {
+      return { kind: "integer", value }
     }
     return { kind: "float", value }
   }
