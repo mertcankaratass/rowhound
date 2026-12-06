@@ -3,6 +3,7 @@ import { runDriverConformance, type ConformanceFixture } from "@rowhound/driver-
 import {
   buildPostgresOptions,
   createPgQueryHandle,
+  createPgSession,
   mapPostgresError,
   parsePostgresUrl,
   postgresDriver,
@@ -215,58 +216,73 @@ describe("createPgQueryHandle concurrency and early cancel", () => {
     expect(unsafeCalls).toBe(0)
   })
 
-  test("marks open transaction as failed on statement error, but not on cancelled or connection-lost", async () => {
-    let txState: "idle" | "open" | "failed" = "open"
-    const onError = (err: { kind: string }) => {
-      if (txState === "open" && err.kind !== "cancelled" && err.kind !== "connection-lost") {
-        txState = "failed"
-      }
-    }
-
-    const makeFailingReserved = (errObj: Record<string, unknown>) => ({
-      unsafe() {
+  test("reads live ReadyForQuery transaction status from postgres@4.2.0 query.connection.status through createPgSession", async () => {
+    const connRef = { status: "I" }
+    const fakeReserved = {
+      unsafe(sqlText: string) {
         return {
           values() {
-            return {
+            const q = {
+              connection: connRef,
               cancel: async () => {},
               cursor() {
                 return {
                   [Symbol.asyncIterator]() {
                     return {
                       async next() {
-                        throw errObj
+                        if (sqlText === "BEGIN") {
+                          connRef.status = "T"
+                          return { done: true, value: undefined }
+                        }
+                        if (sqlText === "SELECT 1 / 0") {
+                          connRef.status = "E"
+                          throw { code: "22012", message: "division by zero" }
+                        }
+                        if (sqlText === "SELECT pg_sleep(10)") {
+                          // Server-cancelled statement (57014) inside a transaction aborts it in PostgreSQL
+                          connRef.status = "E"
+                          throw { code: "57014", message: "canceling statement due to user request" }
+                        }
+                        if (sqlText === "ROLLBACK") {
+                          connRef.status = "I"
+                          return { done: true, value: undefined }
+                        }
+                        return { done: true, value: undefined }
                       },
                     }
                   },
                 }
               },
             }
+            return q
           },
         }
       },
+    }
+
+    const session = createPgSession(fakeReserved as never, {
+      readOnly: false,
+      close: async () => {},
     })
 
-    // Cancelled error does not flip open -> failed
-    const cancelledHandle = createPgQueryHandle(
-      makeFailingReserved({ code: "57014", message: "canceling statement" }) as never,
-      "SELECT pg_sleep(10)",
-      [],
-      () => {},
-      onError,
-    )
-    await expect(cancelledHandle.fetch(1)).rejects.toMatchObject({ kind: "cancelled" })
-    expect(txState).toBe("open")
+    expect(await session.transaction?.()).toBe("idle")
 
-    // Statement error (division by zero) inside open transaction transitions to failed
-    const failingHandle = createPgQueryHandle(
-      makeFailingReserved({ code: "22012", message: "division by zero" }) as never,
-      "SELECT 1 / 0",
-      [],
-      () => {},
-      onError,
-    )
-    await expect(failingHandle.fetch(1)).rejects.toMatchObject({ kind: "other" })
-    expect(txState).toBe("failed")
+    await session.execute("BEGIN").rowsAffected()
+    expect(await session.transaction?.()).toBe("open")
+
+    await expect(session.execute("SELECT 1 / 0").fetch(1)).rejects.toMatchObject({ kind: "other" })
+    expect(await session.transaction?.()).toBe("failed")
+
+    await session.execute("ROLLBACK").rowsAffected()
+    expect(await session.transaction?.()).toBe("idle")
+
+    // Server-cancelled statement inside an open transaction also reports failed from ReadyForQuery
+    await session.execute("BEGIN").rowsAffected()
+    expect(await session.transaction?.()).toBe("open")
+    await expect(session.execute("SELECT pg_sleep(10)").fetch(1)).rejects.toMatchObject({
+      kind: "cancelled",
+    })
+    expect(await session.transaction?.()).toBe("failed")
   })
 })
 

@@ -280,6 +280,24 @@ function mapTransactionStatus(status: string | undefined): TransactionState {
   return "idle"
 }
 
+export interface PgConnectionStatusRef {
+  status?: string
+}
+
+interface PgQueryWithConnection {
+  connection?: PgConnectionStatusRef
+}
+
+function readQueryConnection(query: unknown): PgConnectionStatusRef | undefined {
+  if (typeof query === "object" && query !== null && "connection" in query) {
+    const conn = (query as PgQueryWithConnection).connection
+    if (typeof conn === "object" && conn !== null) {
+      return conn
+    }
+  }
+  return undefined
+}
+
 export interface InternalPgQueryHandle extends QueryHandle {
   _cancel(): Promise<void>
 }
@@ -288,10 +306,9 @@ export function createPgQueryHandle(
   reserved: postgres.ReservedSql<{ bigint: bigint }>,
   sqlText: string,
   params: unknown[] | undefined,
-  onStatus: (status: string | undefined) => void,
-  onError?: (error: DriverError) => void,
+  onConnection: (conn: PgConnectionStatusRef | undefined) => void,
 ): InternalPgQueryHandle {
-  let pending: { cancel(): Promise<void> } | null = null
+  let pending: ({ cancel(): Promise<void> } & PgQueryWithConnection) | null = null
   let iterator: AsyncIterator<unknown[][]> | null = null
   let cols: Column[] | null = null
   let affected: number | null = null
@@ -299,6 +316,11 @@ export function createPgQueryHandle(
   let cancelled = false
   let buffered: Row[] = []
   let startPromise: Promise<void> | null = null
+
+  const syncConnection = () => {
+    const conn = readQueryConnection(pending)
+    if (conn) onConnection(conn)
+  }
 
   const startIfNeeded = (batchSize: number): Promise<void> => {
     if (cancelled) {
@@ -312,17 +334,16 @@ export function createPgQueryHandle(
         const q = reserved
           .unsafe(sqlText, (params ?? []) as postgres.SerializableParameter[])
           .values()
-        pending = q
+        pending = q as unknown as { cancel(): Promise<void> } & PgQueryWithConnection
         const iter = q.cursor(Math.max(1, batchSize))[Symbol.asyncIterator]()
         iterator = iter
         const first = await iter.next()
+        syncConnection()
         const meta =
           (first.value as unknown as {
             columns?: Array<{ name: string; type: number }>
             count?: number | null
-            state?: { status?: string }
           }) ?? {}
-        onStatus(meta.state?.status)
         if (Array.isArray(meta.columns)) {
           cols = meta.columns.map((c) => ({ name: c.name, type: String(c.type) }))
         } else {
@@ -338,11 +359,10 @@ export function createPgQueryHandle(
           buffered = first.value.map((row) => row.map((cell) => encodeValue(cell)))
         }
       } catch (error) {
+        syncConnection()
         exhausted = true
         iterator = null
-        const mapped = mapPostgresError(error)
-        onError?.(mapped)
-        throw mapped
+        throw mapPostgresError(error)
       }
     })()
     return startPromise
@@ -368,8 +388,7 @@ export function createPgQueryHandle(
       }
       try {
         const next = await iterator.next()
-        const meta = (next.value as unknown as { state?: { status?: string } }) ?? {}
-        if (meta.state?.status) onStatus(meta.state.status)
+        syncConnection()
         if (next.done || !next.value || next.value.length === 0) {
           exhausted = true
           iterator = null
@@ -382,11 +401,10 @@ export function createPgQueryHandle(
         }
         return encoded
       } catch (error) {
+        syncConnection()
         exhausted = true
         iterator = null
-        const mapped = mapPostgresError(error)
-        onError?.(mapped)
-        throw mapped
+        throw mapPostgresError(error)
       }
     },
     async rowsAffected(): Promise<number | null> {
@@ -578,6 +596,50 @@ export async function fetchPostgresReservedKeywords(
   return rows.map((r) => String(r.word).toLowerCase())
 }
 
+export function createPgSession(
+  reserved: postgres.ReservedSql<{ bigint: bigint }>,
+  options: { readOnly: boolean; close: () => Promise<void> },
+): Session {
+  // Decision on #4: read ReadyForQuery transaction status from postgres@4.2.0's
+  // internal `query.connection.status` ('I' | 'T' | 'E'). postgres is pinned to 4.2.0.
+  let pgConnection: PgConnectionStatusRef | undefined
+  const introspect = createPgIntrospector(reserved)
+
+  return {
+    introspect,
+    execute(querySql: string, params?: unknown[]): QueryHandle {
+      return createPgQueryHandle(reserved, querySql, params, (conn) => {
+        if (conn) pgConnection = conn
+      })
+    },
+    async cancel(handle: QueryHandle): Promise<void> {
+      await (handle as InternalPgQueryHandle)._cancel?.()
+    },
+    async transaction(): Promise<TransactionState> {
+      return mapTransactionStatus(pgConnection?.status)
+    },
+    extras: {
+      explain: {
+        label: "Query Plan",
+        async run(querySql: string): Promise<unknown> {
+          const prefix = options.readOnly
+            ? "EXPLAIN (FORMAT JSON) "
+            : "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
+          const rows = await reserved.unsafe(prefix + querySql)
+          return rows[0]?.["QUERY PLAN"] ?? rows
+        },
+      },
+      reservedKeywords: {
+        label: "Reserved Keywords",
+        async run(): Promise<string[]> {
+          return fetchPostgresReservedKeywords(reserved)
+        },
+      },
+    },
+    close: options.close,
+  }
+}
+
 export const postgresDriver: Driver = {
   id: "postgres",
   displayName: "PostgreSQL",
@@ -626,50 +688,8 @@ export const postgresDriver: Driver = {
       throw mapPostgresError(error)
     }
 
-    let txState: TransactionState = "idle"
-    const introspect = createPgIntrospector(reserved)
-
-    return {
-      introspect,
-      execute(querySql: string, params?: unknown[]): QueryHandle {
-        return createPgQueryHandle(
-          reserved,
-          querySql,
-          params,
-          (status) => {
-            if (status) txState = mapTransactionStatus(status)
-          },
-          (err) => {
-            if (txState === "open" && err.kind !== "cancelled" && err.kind !== "connection-lost") {
-              txState = "failed"
-            }
-          },
-        )
-      },
-      async cancel(handle: QueryHandle): Promise<void> {
-        await (handle as InternalPgQueryHandle)._cancel?.()
-      },
-      async transaction(): Promise<TransactionState> {
-        return txState
-      },
-      extras: {
-        explain: {
-          label: "Query Plan",
-          async run(querySql: string): Promise<unknown> {
-            const prefix = options.readOnly
-              ? "EXPLAIN (FORMAT JSON) "
-              : "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-            const rows = await reserved.unsafe(prefix + querySql)
-            return rows[0]?.["QUERY PLAN"] ?? rows
-          },
-        },
-        reservedKeywords: {
-          label: "Reserved Keywords",
-          async run(): Promise<string[]> {
-            return fetchPostgresReservedKeywords(reserved)
-          },
-        },
-      },
+    return createPgSession(reserved, {
+      readOnly: options.readOnly,
       async close(): Promise<void> {
         try {
           reserved.release()
@@ -677,6 +697,6 @@ export const postgresDriver: Driver = {
           await sql.end({ timeout: 2 })
         }
       },
-    }
+    })
   },
 }
