@@ -101,8 +101,17 @@ export async function runDriverConformance(
     fn: () => Promise<void>,
   ): Promise<void> => {
     const started = performance.now()
+    let timer: ReturnType<typeof setTimeout> | null = null
     try {
-      await fn()
+      await Promise.race([
+        fn(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`check "${name}" timed out after 10000ms`)),
+            10_000,
+          )
+        }),
+      ])
       results.push({ name, passed: true, durationMs: performance.now() - started })
     } catch (error) {
       const message =
@@ -113,6 +122,8 @@ export async function runDriverConformance(
             : String(error)
       results.push({ name, passed: false, durationMs: performance.now() - started, error: message })
       throw new Error(`[${driver.id}] conformance check "${name}" failed: ${message}`)
+    } finally {
+      if (timer) clearTimeout(timer)
     }
   }
 
