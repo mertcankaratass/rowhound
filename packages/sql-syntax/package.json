@@ -1,5 +1,18 @@
 {
   "name": "@rowhound/sql-syntax",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@codemirror/lang-sql": "^6.10.0",
+    "@lezer/common": "^1.2.0"
+  },
+  "devDependencies": {
+    "vitest": "^4.0.18"
+  },
+  "scripts": {
+    "test": "vitest run"
+  }
 }

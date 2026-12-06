@@ -622,11 +622,30 @@ export function createPgSession(
       explain: {
         label: "Query Plan",
         async run(querySql: string): Promise<unknown> {
-          const prefix = options.readOnly
-            ? "EXPLAIN (FORMAT JSON) "
-            : "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
-          const rows = await reserved.unsafe(prefix + querySql)
-          return rows[0]?.["QUERY PLAN"] ?? rows
+          // Use cursor() to force PostgreSQL extended protocol so multi-statement inputs are rejected
+          for await (const batch of reserved
+            .unsafe("EXPLAIN (FORMAT JSON) " + querySql, [])
+            .cursor(1)) {
+            return batch[0]?.["QUERY PLAN"] ?? batch
+          }
+          return null
+        },
+      },
+      explainAnalyze: {
+        label: "Query Plan (ANALYZE)",
+        async run(querySql: string): Promise<unknown> {
+          if (options.readOnly) {
+            throw createDriverError(
+              "other",
+              "EXPLAIN ANALYZE executes the query and is disabled on read-only connections",
+            )
+          }
+          for await (const batch of reserved
+            .unsafe("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + querySql, [])
+            .cursor(1)) {
+            return batch[0]?.["QUERY PLAN"] ?? batch
+          }
+          return null
         },
       },
       reservedKeywords: {
