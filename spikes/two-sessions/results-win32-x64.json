@@ -1,0 +1,151 @@
+{
+  "platform": "win32-x64",
+  "bun": "1.4.5",
+  "busy_timeout_ms": 1000,
+  "writes": [
+    {
+      "engine": "sqlite",
+      "mode": "delete",
+      "a_releases": "never (holds)",
+      "a_begin": "ok after 1 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "SQLITE_BUSY after 1162 ms",
+      "a_commit": "ok after 3 ms",
+      "b_write_error": {
+        "name": "SQLiteError",
+        "code": "SQLITE_BUSY",
+        "errno": 5,
+        "message": "database is locked"
+      }
+    },
+    {
+      "engine": "sqlite",
+      "mode": "delete",
+      "a_releases": "after 300 ms",
+      "a_begin": "ok after 1 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "ok after 330 ms",
+      "a_commit": "ok after 6 ms",
+      "b_write_error": null
+    },
+    {
+      "engine": "sqlite",
+      "mode": "wal",
+      "a_releases": "never (holds)",
+      "a_begin": "ok after 1 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "SQLITE_BUSY after 1171 ms",
+      "a_commit": "ok after 5 ms",
+      "b_write_error": {
+        "name": "SQLiteError",
+        "code": "SQLITE_BUSY",
+        "errno": 5,
+        "message": "database is locked"
+      }
+    },
+    {
+      "engine": "sqlite",
+      "mode": "wal",
+      "a_releases": "after 300 ms",
+      "a_begin": "ok after 1 ms",
+      "b_read": "ok after 1 ms",
+      "b_write": "ok after 329 ms",
+      "a_commit": "ok after 4 ms",
+      "b_write_error": null
+    },
+    {
+      "engine": "zova",
+      "mode": "delete",
+      "a_releases": "never (holds)",
+      "a_begin": "ok after 1 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "ZOVA_BUSY after 1185 ms",
+      "a_commit": "ok after 8 ms",
+      "b_write_error": {
+        "name": "ZovaError",
+        "code": "ZOVA_BUSY",
+        "errno": 10,
+        "message": "ZOVA_BUSY: database is locked"
+      }
+    },
+    {
+      "engine": "zova",
+      "mode": "delete",
+      "a_releases": "after 300 ms",
+      "a_begin": "ok after 2 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "ok after 322 ms",
+      "a_commit": "ok after 7 ms",
+      "b_write_error": null
+    },
+    {
+      "engine": "zova",
+      "mode": "wal",
+      "a_releases": "never (holds)",
+      "a_begin": "ok after 0 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "ZOVA_BUSY after 1181 ms",
+      "a_commit": "ok after 7 ms",
+      "b_write_error": {
+        "name": "ZovaError",
+        "code": "ZOVA_BUSY",
+        "errno": 10,
+        "message": "ZOVA_BUSY: database is locked"
+      }
+    },
+    {
+      "engine": "zova",
+      "mode": "wal",
+      "a_releases": "after 300 ms",
+      "a_begin": "ok after 0 ms",
+      "b_read": "ok after 0 ms",
+      "b_write": "ok after 326 ms",
+      "a_commit": "ok after 7 ms",
+      "b_write_error": null
+    }
+  ],
+  "cursors": [
+    {
+      "engine": "sqlite",
+      "mode": "delete",
+      "b_opens_cursor": "ok after 1 ms",
+      "a_commit_while_cursor_open": "SQLITE_BUSY after 1171 ms",
+      "a_commit_after_cursor_closed": "ok after 4 ms",
+      "a_commit_error": {
+        "name": "SQLiteError",
+        "code": "SQLITE_BUSY",
+        "errno": 5,
+        "message": "database is locked"
+      }
+    },
+    {
+      "engine": "sqlite",
+      "mode": "wal",
+      "b_opens_cursor": "ok after 1 ms",
+      "a_commit_while_cursor_open": "ok after 4 ms",
+      "a_commit_after_cursor_closed": "not needed",
+      "a_commit_error": null
+    },
+    {
+      "engine": "zova",
+      "mode": "delete",
+      "b_opens_cursor": "ok after 3 ms",
+      "a_commit_while_cursor_open": "ZOVA_BUSY after 1157 ms",
+      "a_commit_after_cursor_closed": "ok after 9 ms",
+      "a_commit_error": {
+        "name": "ZovaError",
+        "code": "ZOVA_BUSY",
+        "errno": 10,
+        "message": "ZOVA_BUSY: database is locked"
+      }
+    },
+    {
+      "engine": "zova",
+      "mode": "wal",
+      "b_opens_cursor": "ok after 0 ms",
+      "a_commit_while_cursor_open": "ok after 4 ms",
+      "a_commit_after_cursor_closed": "not needed",
+      "a_commit_error": null
+    }
+  ]
+}
