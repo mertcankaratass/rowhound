@@ -31,6 +31,7 @@ export interface ZovaNativeDatabase {
   exec(sql: string): void
   prepare(sql: string): NativeStatement
   changes(): bigint
+  totalChanges(): bigint
 }
 
 export interface ZovaNativeDatabaseConstructor {

@@ -183,6 +183,11 @@ function queryAllRecords(db: ZovaNativeDatabase, sql: string): Array<Record<stri
   }
 }
 
+function isWriteStatement(sql: string): boolean {
+  const head = stripLeadingSqlComments(sql)
+  return /^(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(head)
+}
+
 function createZovaQueryHandle(
   db: ZovaNativeDatabase,
   activeStatements: Set<NativeStatement>,
@@ -197,6 +202,7 @@ function createZovaQueryHandle(
   let affected: number | null = null
   let exhausted = false
   let initError: DriverError | null = null
+  let totalChangesBefore = 0n
 
   const cleanupStatement = () => {
     if (stmt) {
@@ -225,6 +231,7 @@ function createZovaQueryHandle(
         bindParameters(stmt, bindings)
       }
       const colCount = stmt.columnCount()
+      totalChangesBefore = db.totalChanges()
       if (colCount === 0) {
         stmt.step()
         onStatementSucceeded(sql)
@@ -262,6 +269,10 @@ function createZovaQueryHandle(
           if (step !== "row") {
             exhausted = true
             onStatementSucceeded(sql)
+            const delta = Number(db.totalChanges() - totalChangesBefore)
+            if (delta > 0 || isWriteStatement(sql)) {
+              affected = delta
+            }
             cleanupStatement()
             break
           }
@@ -440,6 +451,12 @@ export const zovaDriver: Driver = {
       defaultValue: String(DEFAULT_BUSY_TIMEOUT_MS),
     },
     {
+      name: "readOnly",
+      label: "Read-only",
+      kind: "boolean",
+      defaultValue: "true",
+    },
+    {
       name: "showInternalTables",
       label: "Show internal tables",
       kind: "boolean",
@@ -460,13 +477,9 @@ export const zovaDriver: Driver = {
         ? Math.floor(parsedTimeout)
         : DEFAULT_BUSY_TIMEOUT_MS
 
-    // Open read-only by default unless explicitly opened read-write.
-    const readOnly =
-      config.readOnly === "true"
-        ? true
-        : config.readOnly === "false"
-          ? (options?.readOnly ?? false)
-          : (options?.readOnly ?? true)
+    // Open read-only by default; read-write requires explicit config opt-in
+    // (`config.readOnly === "false"`) and a non-read-only session option.
+    const readOnly = !(config.readOnly === "false" && !options?.readOnly)
 
     const showInternalTables = config.showInternalTables === "true"
 

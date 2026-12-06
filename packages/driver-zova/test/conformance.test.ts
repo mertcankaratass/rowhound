@@ -17,7 +17,7 @@ const zovaFixture: ConformanceFixture = {
     db.close()
 
     return {
-      config: { path: dbPath, busyTimeout: "2000" },
+      config: { path: dbPath, busyTimeout: "2000", readOnly: "false" },
       secrets: {},
       createWorker: () => new Worker(workerUrl),
       async cleanup() {

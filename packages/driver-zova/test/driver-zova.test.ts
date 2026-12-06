@@ -40,17 +40,14 @@ describe("@rowhound/driver-zova (#15)", () => {
     expect(typeof native.NativeDatabase.create).toBe("function")
   })
 
-  test("opens read-only by default and preserves Zova errors on write", async () => {
+  test("opens read-only by default even when host passes readOnly: false", async () => {
     await withTempDir(async (dir) => {
       const dbPath = join(dir, "readonly.zova")
       createZovaFile(dbPath, ["CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)"])
 
-      // Omitting readOnly in options defaults to read-only
-      const session = await zovaDriver.connect(
-        { path: dbPath },
-        {},
-        {} as { readOnly: boolean },
-      )
+      // DriverConnection always passes { readOnly: false } for normal sessions;
+      // without config.readOnly === "false", Zova still opens read-only.
+      const session = await zovaDriver.connect({ path: dbPath }, {}, { readOnly: false })
       try {
         const readHandle = session.execute("SELECT COUNT(*) FROM items")
         const rows = await readHandle.fetch(10)
@@ -132,7 +129,11 @@ describe("@rowhound/driver-zova (#15)", () => {
         "CREATE TABLE records (id INTEGER PRIMARY KEY, label TEXT, score REAL, payload BLOB, note TEXT)",
       ])
 
-      const session = await zovaDriver.connect({ path: dbPath }, {}, { readOnly: false })
+      const session = await zovaDriver.connect(
+        { path: dbPath, readOnly: "false" },
+        {},
+        { readOnly: false },
+      )
       try {
         expect(await session.transaction?.()).toBe("idle")
 
@@ -177,12 +178,12 @@ describe("@rowhound/driver-zova (#15)", () => {
       createZovaFile(dbPath, ["CREATE TABLE t (id INTEGER PRIMARY KEY)"])
 
       const s1 = await zovaDriver.connect(
-        { path: dbPath, busyTimeout: "50" },
+        { path: dbPath, busyTimeout: "50", readOnly: "false" },
         {},
         { readOnly: false },
       )
       const s2 = await zovaDriver.connect(
-        { path: dbPath, busyTimeout: "50" },
+        { path: dbPath, busyTimeout: "50", readOnly: "false" },
         {},
         { readOnly: false },
       )
@@ -212,6 +213,33 @@ describe("@rowhound/driver-zova (#15)", () => {
       } finally {
         await s2.close()
         await s1.close()
+      }
+    })
+  })
+
+  test("reports rowsAffected for INSERT ... RETURNING while keeping SELECT rowsAffected null", async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = join(dir, "returning.zova")
+      createZovaFile(dbPath, ["CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)"])
+
+      const session = await zovaDriver.connect(
+        { path: dbPath, readOnly: "false" },
+        {},
+        { readOnly: false },
+      )
+      try {
+        const ins = session.execute("INSERT INTO notes (body) VALUES ('a'), ('b') RETURNING id, body")
+        const returned = await ins.fetch(10)
+        expect(returned?.length).toBe(2)
+        expect(await ins.fetch(10)).toBeNull()
+        expect(await ins.rowsAffected()).toBe(2)
+
+        const sel = session.execute("SELECT id, body FROM notes")
+        expect((await sel.fetch(10))?.length).toBe(2)
+        expect(await sel.fetch(10)).toBeNull()
+        expect(await sel.rowsAffected()).toBeNull()
+      } finally {
+        await session.close()
       }
     })
   })
