@@ -300,6 +300,7 @@ function readQueryConnection(query: unknown): PgConnectionStatusRef | undefined 
 
 export interface InternalPgQueryHandle extends QueryHandle {
   _cancel(): Promise<void>
+  _close(): Promise<void>
 }
 
 export function createPgQueryHandle(
@@ -307,6 +308,7 @@ export function createPgQueryHandle(
   sqlText: string,
   params: unknown[] | undefined,
   onConnection: (conn: PgConnectionStatusRef | undefined) => void,
+  beforeStart?: () => Promise<void>,
 ): InternalPgQueryHandle {
   let pending: ({ cancel(): Promise<void> } & PgQueryWithConnection) | null = null
   let iterator: AsyncIterator<unknown[][]> | null = null
@@ -331,6 +333,7 @@ export function createPgQueryHandle(
     }
     startPromise = (async () => {
       try {
+        await beforeStart?.()
         const q = reserved
           .unsafe(sqlText, (params ?? []) as postgres.SerializableParameter[])
           .values()
@@ -416,6 +419,19 @@ export function createPgQueryHandle(
       exhausted = true
       if (pending) {
         await pending.cancel()
+      }
+      if (iterator) {
+        const iter = iterator
+        iterator = null
+        await iter.return?.()
+      }
+    },
+    async _close(): Promise<void> {
+      exhausted = true
+      if (iterator) {
+        const iter = iterator
+        iterator = null
+        await iter.return?.()
       }
     },
   }
@@ -603,14 +619,30 @@ export function createPgSession(
   // Decision on #4: read ReadyForQuery transaction status from postgres@4.2.0's
   // internal `query.connection.status` ('I' | 'T' | 'E'). postgres is pinned to 4.2.0.
   let pgConnection: PgConnectionStatusRef | undefined
+  let activeHandle: InternalPgQueryHandle | null = null
   const introspect = createPgIntrospector(reserved)
 
   return {
     introspect,
     execute(querySql: string, params?: unknown[]): QueryHandle {
-      return createPgQueryHandle(reserved, querySql, params, (conn) => {
-        if (conn) pgConnection = conn
-      })
+      const handle = createPgQueryHandle(
+        reserved,
+        querySql,
+        params,
+        (conn) => {
+          if (conn) pgConnection = conn
+        },
+        async () => {
+          // Close any previous abandoned cursor on this single reserved connection before starting the next query
+          if (activeHandle && activeHandle !== handle) {
+            const prev = activeHandle
+            activeHandle = null
+            await prev._close()
+          }
+          activeHandle = handle
+        },
+      )
+      return handle
     },
     async cancel(handle: QueryHandle): Promise<void> {
       await (handle as InternalPgQueryHandle)._cancel?.()
