@@ -140,6 +140,9 @@ export async function runDriverConformance(
       for (const tc of fixture.sql.typeCases) {
         const handle = await session.execute(tc.sql)
         const rows = await handle.fetch(1)
+        while ((await handle.fetch(10)) !== null) {
+          // drain cursor cleanly
+        }
         assert(rows && rows.length === 1, `typeCase "${tc.name}" returned no rows`)
         const actual = rows[0]?.[0]
         assert(
@@ -216,6 +219,9 @@ export async function runDriverConformance(
       // Session should remain usable after cancel
       const probe = await session.execute(fixture.sql.typeCases[0]?.sql ?? "SELECT 1")
       const probeRows = await probe.fetch(1)
+      while ((await probe.fetch(10)) !== null) {
+        // drain cursor cleanly
+      }
       assert(probeRows && probeRows.length === 1, "Session was not usable after cancel")
     } finally {
       await conn.close()
