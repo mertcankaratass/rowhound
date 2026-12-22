@@ -10,6 +10,7 @@ import {
   type MetadataSessionSource,
 } from "../src/schema/schema-tree"
 import { SchemaBrowser } from "../src/schema/SchemaBrowser"
+import { DARK_THEME } from "../src/shell/theme"
 
 function createMockIntrospector() {
   const schemas = vi.fn(async () => ["main", "analytics", "a.b"])
@@ -163,7 +164,7 @@ describe("Schema browser (#21)", () => {
     await tree.toggleObject("main", "users")
 
     const { renderer, texts, testIds } = createMinimalRenderer()
-    const root = render(() => <SchemaBrowser controller={tree} />, {
+    const root = render(() => <SchemaBrowser theme={() => DARK_THEME} controller={tree} />, {
       renderer,
     } as unknown as RenderOptions)
     try {

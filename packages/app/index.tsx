@@ -23,9 +23,16 @@ import {
   type Settings,
 } from "./src/settings/settings"
 import { AppShell } from "./src/shell/AppShell"
-import { getShellTheme } from "./src/shell/theme"
+import { connectionHex, getShellTheme, mixColours } from "./src/shell/theme"
+import { Welcome } from "./src/shell/Welcome"
 import { createWorkspace } from "./src/workspace/workspace"
-import { EditorPane, ResultsPane, SchemaPane, StatusLine } from "./src/workspace/WorkspaceView"
+import {
+  EditorPane,
+  ResultsPane,
+  SchemaPane,
+  StatusLine,
+  WorkspaceHeader,
+} from "./src/workspace/WorkspaceView"
 
 const DRIVERS = [sqliteDriver, postgresDriver, zovaDriver] as const
 
@@ -73,6 +80,10 @@ function RowhoundApp() {
   const appearance = createSystemAppearance()
   const theme = () => getShellTheme(appearance())
   let connectionActions: ConnectionManagerActions | undefined
+  const headerColour = () => {
+    const colour = connectionHex(workspace.activeTab()?.connection.saved.colour)
+    return colour ? mixColours(colour, theme().bg, 0.22) : theme().bg
+  }
 
   return (
     <AppShell
@@ -98,6 +109,8 @@ function RowhoundApp() {
       }}
       connections={
         <ConnectionManager
+          theme={theme}
+          activeConnectionId={workspace.activeTab()?.connection.saved.id}
           drivers={DRIVERS}
           store={store}
           connections={connections()}
@@ -110,6 +123,18 @@ function RowhoundApp() {
         />
       }
       schema={<SchemaPane workspace={workspace} theme={theme} />}
+      header={<WorkspaceHeader workspace={workspace} theme={theme} />}
+      headerColour={headerColour}
+      welcome={() =>
+        workspace.tabs().length > 0 ? null : (
+          <Welcome
+            theme={theme}
+            hasConnections={connections().length > 0}
+            onNewConnection={() => connectionActions?.newConnection()}
+            onOpenDatabaseFile={() => connectionActions?.openDatabaseFiles()}
+          />
+        )
+      }
       editor={<EditorPane workspace={workspace} theme={theme} />}
       results={<ResultsPane workspace={workspace} theme={theme} />}
       status={<StatusLine workspace={workspace} theme={theme} />}
@@ -134,4 +159,10 @@ render(() => <RowhoundApp />, {
   title: "Rowhound",
   width: 1200,
   height: 800,
+  minWidth: 760,
+  minHeight: 480,
+  // The app draws its own title bar on macOS. Elsewhere this would remove the window's buttons.
+  ...(process.platform === "darwin"
+    ? { titlebarTransparent: true, appOwnsTitlebarDrag: true, trafficLightX: 16, trafficLightY: 16 }
+    : {}),
 })

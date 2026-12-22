@@ -19,7 +19,9 @@ import {
   type ShellCommandAvailability,
   type ShellCommandHandlers,
 } from "./commands"
-import { getShellTheme, type ShellTheme } from "./theme"
+import { LogoMark } from "../ui/Icon"
+import { Splitter } from "../ui/Splitter"
+import { getShellTheme, soloTheme, type ShellTheme } from "./theme"
 
 export interface AppShellProps {
   /** Override system appearance (defaults to Solo's `createSystemAppearance()`). */
@@ -30,11 +32,21 @@ export interface AppShellProps {
   availability?: ShellCommandAvailability
   connections?: SoloSolidNode
   schema?: SoloSolidNode
+  /** The strip above the editor, which is also the window's title bar on macOS. */
+  header?: SoloSolidNode
+  /** Tints the strip above the editor. */
+  headerColour?: Accessor<string>
+  /** Takes the place of the editor and the results while it is set. */
+  welcome?: Accessor<SoloSolidNode | null>
   editor?: SoloSolidNode
   results?: SoloSolidNode
   status?: SoloSolidNode
   dialogs?: SoloSolidNode
 }
+
+const HEADER_HEIGHT = 46
+/** Room for the macOS window buttons, which sit inside the app's own title bar. */
+const TRAFFIC_LIGHTS_WIDTH = 82
 
 function isCommandEnabled(command: ApplicationCommand): boolean {
   if (typeof command.enabled === "function") return command.enabled()
@@ -60,7 +72,7 @@ function InWindowMenuBar(props: {
         paddingLeft: 8,
         paddingRight: 8,
         gap: 4,
-        backgroundColor: props.theme().menuBarBg,
+        backgroundColor: props.theme().sidebarBg,
         borderBottomWidth: 1,
         borderColor: props.theme().border,
       }}
@@ -73,6 +85,7 @@ function InWindowMenuBar(props: {
             side="bottom"
             align="start"
             testId={`menu-dropdown-${group.menu}`}
+            theme={soloTheme(props.theme())}
             trigger={
               <Button
                 testId={`menu-trigger-${group.menu}`}
@@ -95,7 +108,7 @@ function InWindowMenuBar(props: {
               borderRadius: 6,
               borderWidth: 1,
               borderColor: props.theme().border,
-              backgroundColor: props.theme().menuDropdownBg,
+              backgroundColor: props.theme().raisedBg,
               display: "flex",
               flexDirection: "column",
               gap: 2,
@@ -121,6 +134,9 @@ function InWindowMenuBar(props: {
                     paddingBottom: 5,
                     borderRadius: 4,
                     backgroundColor: "transparent",
+                    hover: isCommandEnabled(cmd)
+                      ? { backgroundColor: props.theme().hoverBg }
+                      : {},
                   }}
                 >
                   <Text
@@ -128,7 +144,7 @@ function InWindowMenuBar(props: {
                       fontSize: 12,
                       color: isCommandEnabled(cmd)
                         ? props.theme().text
-                        : props.theme().textMuted,
+                        : props.theme().textFaint,
                     }}
                   >
                     {cmd.label}
@@ -155,6 +171,11 @@ export function AppShell(props: AppShellProps) {
 
   const [sidebarOpen, setSidebarOpen] = createSignal(true)
   const [resultsOpen, setResultsOpen] = createSignal(true)
+  const [sidebarWidth, setSidebarWidth] = createSignal(264)
+  /** The editor's part of the height it shares with the results. */
+  const [editorShare, setEditorShare] = createSignal(0.42)
+  let panes = { top: 0, height: 0 }
+  const ownsTitlebar = platform === "darwin"
 
   const commands = createAppCommands(
     {
@@ -195,6 +216,7 @@ export function AppShell(props: AppShellProps) {
       <View
         style={{
           flexGrow: 1,
+          height: 0,
           display: "flex",
           flexDirection: "row",
           minHeight: 0,
@@ -204,38 +226,54 @@ export function AppShell(props: AppShellProps) {
           <View
             testId="sidebar-pane"
             style={{
-              width: 260,
+              width: sidebarWidth(),
+              flexShrink: 0,
               display: "flex",
               flexDirection: "column",
               backgroundColor: theme().sidebarBg,
-              borderRightWidth: 1,
-              borderColor: theme().border,
             }}
           >
             <View
-              testId="connections-section"
+              windowDragRegion
               style={{
-                flexGrow: 1,
-                height: 0,
-                minHeight: 0,
-                overflowY: "scroll",
-                padding: 10,
-                borderBottomWidth: 1,
-                borderColor: theme().border,
                 display: "flex",
-                flexDirection: "column",
-                gap: 6,
+                flexDirection: "row",
+                alignItems: "center",
+                height: HEADER_HEIGHT,
+                flexShrink: 0,
+                gap: 8,
+                paddingLeft: ownsTitlebar ? TRAFFIC_LIGHTS_WIDTH : 14,
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: "bold", color: theme().textMuted }}>
-                CONNECTIONS
-              </Text>
+              <LogoMark size={26} colour={theme().text} />
+              <Text style={{ fontSize: 14, fontWeight: 700, color: theme().text }}>Rowhound</Text>
+            </View>
+
+            <View
+              testId="connections-section"
+              style={{
+                maxHeight: 320,
+                flexShrink: 0,
+                overflowY: "scroll",
+                padding: 8,
+                display: "flex",
+                flexDirection: "column",
+              }}
+            >
               {props.connections ?? (
-                <Text style={{ fontSize: 12, color: theme().textMuted }}>
-                  No connections yet
-                </Text>
+                <Text style={{ fontSize: 12, color: theme().textMuted }}>No connections yet</Text>
               )}
             </View>
+
+            <View
+              style={{
+                height: 1,
+                flexShrink: 0,
+                marginLeft: 16,
+                marginRight: 11,
+                backgroundColor: theme().border,
+              }}
+            />
 
             <View
               testId="schema-section"
@@ -244,15 +282,11 @@ export function AppShell(props: AppShellProps) {
                 height: 0,
                 minHeight: 0,
                 overflowY: "scroll",
-                padding: 10,
+                padding: 8,
                 display: "flex",
                 flexDirection: "column",
-                gap: 6,
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: "bold", color: theme().textMuted }}>
-                SCHEMA
-              </Text>
               {props.schema ?? (
                 <Text style={{ fontSize: 12, color: theme().textMuted }}>
                   Select a connection to browse schema
@@ -260,63 +294,104 @@ export function AppShell(props: AppShellProps) {
               )}
             </View>
           </View>
+          <Splitter
+            testId="sidebar-splitter"
+            theme={theme}
+            direction="row"
+            onDrag={(x) => setSidebarWidth(Math.min(480, Math.max(200, Math.round(x))))}
+          />
         </Show>
 
         <View
           testId="workspace-pane"
           style={{
             flexGrow: 1,
+            width: 0,
+            minWidth: 0,
             display: "flex",
             flexDirection: "column",
-            minWidth: 0,
-            backgroundColor: theme().surface,
           }}
         >
           <View
-            testId="editor-pane"
+            testId="header"
             style={{
-              flexGrow: 1,
-              height: 0,
-              minHeight: 0,
-              padding: 12,
-              borderBottomWidth: resultsOpen() ? 1 : 0,
-              borderColor: theme().border,
               display: "flex",
-              flexDirection: "column",
-              gap: 6,
+              flexDirection: "row",
+              alignItems: "center",
+              height: HEADER_HEIGHT,
+              flexShrink: 0,
+              paddingLeft: ownsTitlebar && !sidebarOpen() ? TRAFFIC_LIGHTS_WIDTH : 14,
+              paddingRight: 10,
+              backgroundColor: props.headerColour?.() ?? theme().bg,
             }}
           >
-            <Text style={{ fontSize: 11, fontWeight: "bold", color: theme().textMuted }}>
-              SQL EDITOR
-            </Text>
-            {props.editor ?? (
-              <Text style={{ fontSize: 13, color: theme().textMuted }}>
-                Write SQL and press {formatShortcut("cmd-enter", platform)} to run
-              </Text>
-            )}
+            {props.header ?? <View windowDragRegion style={{ flexGrow: 1, height: "100%" }} />}
           </View>
 
-          <Show when={resultsOpen()}>
+          <Show
+            when={!props.welcome?.()}
+            fallback={
+              <View style={{ display: "flex", flexGrow: 1, height: 0, minHeight: 0 }}>
+                {props.welcome?.()}
+              </View>
+            }
+          >
             <View
-              testId="results-pane"
+              onLayout={(event) => {
+                panes = { top: event.y ?? 0, height: event.height ?? 0 }
+              }}
               style={{
                 flexGrow: 1,
                 height: 0,
                 minHeight: 0,
-                padding: 12,
                 display: "flex",
                 flexDirection: "column",
-                gap: 6,
               }}
             >
-              <Text style={{ fontSize: 11, fontWeight: "bold", color: theme().textMuted }}>
-                RESULTS
-              </Text>
-              {props.results ?? (
-                <Text style={{ fontSize: 12, color: theme().textMuted }}>
-                  Run a query to see results
-                </Text>
-              )}
+              <View
+                testId="editor-pane"
+                style={{
+                  flexGrow: resultsOpen() ? editorShare() : 1,
+                  height: 0,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                }}
+              >
+                {props.editor ?? (
+                  <Text style={{ fontSize: 13, color: theme().textMuted, padding: 14 }}>
+                    {`Write SQL and press ${formatShortcut("cmd-enter", platform)} to run`}
+                  </Text>
+                )}
+              </View>
+
+              <Show when={resultsOpen()}>
+                <Splitter
+                  testId="results-splitter"
+                  theme={theme}
+                  direction="column"
+                  onDrag={(y) => {
+                    if (panes.height === 0) return
+                    setEditorShare(Math.min(0.85, Math.max(0.15, (y - panes.top) / panes.height)))
+                  }}
+                />
+                <View
+                  testId="results-pane"
+                  style={{
+                    flexGrow: 1 - editorShare(),
+                    height: 0,
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                  }}
+                >
+                  {props.results ?? (
+                    <Text style={{ fontSize: 12, color: theme().textMuted, padding: 14 }}>
+                      Run a query to see results
+                    </Text>
+                  )}
+                </View>
+              </Show>
             </View>
           </Show>
         </View>
@@ -325,22 +400,19 @@ export function AppShell(props: AppShellProps) {
       <View
         testId="status-bar"
         style={{
-          height: 24,
-          paddingLeft: 10,
-          paddingRight: 10,
+          height: 26,
+          flexShrink: 0,
+          paddingLeft: 14,
+          paddingRight: 14,
           display: "flex",
           flexDirection: "row",
           alignItems: "center",
-          justifyContent: "space-between",
-          backgroundColor: theme().statusBarBg,
+          backgroundColor: theme().sidebarBg,
           borderTopWidth: 1,
           borderColor: theme().border,
         }}
       >
         {props.status ?? <Text style={{ fontSize: 11, color: theme().textMuted }}>Ready</Text>}
-        <Text style={{ fontSize: 11, color: theme().textMuted }}>
-          Theme: {appearance()}
-        </Text>
       </View>
       {props.dialogs}
     </View>

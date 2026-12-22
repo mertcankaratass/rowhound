@@ -3,23 +3,16 @@ import { Button, Text, View, type StyleDesc } from "@solo/solid"
 import { SqlEditor } from "../editor/SqlEditor"
 import { ResultGrid } from "../results/ResultGrid"
 import { SchemaBrowser } from "../schema/SchemaBrowser"
-import type { ShellTheme } from "../shell/theme"
+import { formatShortcut } from "../shell/commands"
+import { connectionHex, MONO_FONT, type ShellTheme } from "../shell/theme"
+import { ActionButton, IconButton, LabelChip, Notice, ONE_LINE, SectionHeading } from "../ui/controls"
+import { Icon } from "../ui/Icon"
 import type { OpenConnection } from "../connections/open-connection"
 import type { QueryTab, StatementOutcome, StatementResult, Workspace } from "./workspace"
 
 interface PaneProps {
   workspace: Workspace
   theme: Accessor<ShellTheme>
-}
-
-const ERROR_COLOUR = "#ef4444"
-
-const SMALL_BUTTON: StyleDesc = {
-  paddingLeft: 6,
-  paddingRight: 6,
-  paddingTop: 3,
-  paddingBottom: 3,
-  borderRadius: 4,
 }
 
 /**
@@ -37,21 +30,128 @@ function paneStyle(shown: boolean): StyleDesc {
   }
 }
 
-export function EditorPane(props: PaneProps) {
-  const { workspace } = props
-  const isActive = (tab: QueryTab) => workspace.activeTab() === tab
+/** The active connection, and the actions on its query. Doubles as the window's title bar. */
+export function WorkspaceHeader(props: PaneProps) {
+  const { workspace, theme } = props
+  const view = () => workspace.activeTab()?.view()
+  const saved = () => workspace.activeTab()?.connection.saved
+  const transaction = () => view()?.session.transactionState ?? "idle"
   return (
-    <Show
-      when={workspace.tabs().length > 0}
-      fallback={
-        <Text style={{ fontSize: 13, color: props.theme().textMuted }}>
-          Click a connection to open it
-        </Text>
-      }
+    <View
+      style={{
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        flexGrow: 1,
+        width: 0,
+        height: "100%",
+        gap: 6,
+      }}
     >
       <View
+        windowDragRegion
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          flexGrow: 1,
+          width: 0,
+          minWidth: 0,
+          height: "100%",
+          gap: 9,
+        }}
+      >
+        <Show when={saved()?.label}>
+          <LabelChip
+            theme={theme}
+            label={saved()!.label!}
+            colour={connectionHex(saved()!.colour)}
+          />
+        </Show>
+        <Text
+          testId="header-connection"
+          style={{ ...ONE_LINE, fontSize: 14, fontWeight: 600, color: theme().text }}
+        >
+          {saved()?.name ?? ""}
+        </Text>
+        <Show when={saved()?.readOnly}>
+          <Icon name="lock" colour={theme().textMuted} size={13} />
+        </Show>
+      </View>
+      <Show when={view()}>
+        <Show when={transaction() !== "idle"}>
+          <ActionButton
+            theme={theme}
+            testId="rollback-button"
+            icon="undo"
+            label="Roll back"
+            disabled={view()!.running}
+            onClick={() => void workspace.rollback()}
+          />
+          <Show when={transaction() === "open"}>
+            <ActionButton
+              theme={theme}
+              testId="commit-button"
+              icon="check"
+              label="Commit"
+              disabled={view()!.running}
+              onClick={() => void workspace.commit()}
+            />
+          </Show>
+        </Show>
+        <Show
+          when={!view()!.running}
+          fallback={
+            <ActionButton
+              theme={theme}
+              testId="cancel-button"
+              icon="stop"
+              label="Cancel"
+              hint={formatShortcut("cmd-.")}
+              onClick={() => void workspace.cancel()}
+            />
+          }
+        >
+          <ActionButton
+            theme={theme}
+            testId="run-all-button"
+            label="Run all"
+            hint={formatShortcut("cmd-shift-enter")}
+            onClick={() => void workspace.runAll()}
+          />
+          <ActionButton
+            theme={theme}
+            testId="run-button"
+            kind="primary"
+            icon="play"
+            label="Run"
+            hint={formatShortcut("cmd-enter")}
+            onClick={() => void workspace.runStatement()}
+          />
+        </Show>
+      </Show>
+    </View>
+  )
+}
+
+export function EditorPane(props: PaneProps) {
+  const { workspace, theme } = props
+  const isActive = (tab: QueryTab) => workspace.activeTab() === tab
+  return (
+    <Show when={workspace.tabs().length > 0}>
+      <View
         testId="query-tabs"
-        style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 4 }}
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          flexShrink: 0,
+          paddingRight: 8,
+          backgroundColor: theme().sidebarBg,
+          borderBottomWidth: 1,
+          borderColor: theme().border,
+        }}
       >
         <For each={workspace.tabs()}>
           {(tab) => (
@@ -60,46 +160,76 @@ export function EditorPane(props: PaneProps) {
                 display: "flex",
                 flexDirection: "row",
                 alignItems: "center",
-                borderRadius: 4,
-                backgroundColor: isActive(tab) ? props.theme().hoverBg : "transparent",
+                height: 34,
+                paddingRight: 5,
+                borderRightWidth: 1,
+                borderColor: theme().border,
+                backgroundColor: isActive(tab) ? theme().bg : "transparent",
+                hover: { backgroundColor: isActive(tab) ? theme().bg : theme().hoverBg },
               }}
             >
               <Button
                 testId={`query-tab-${tab.id}`}
+                tabIndex={0}
                 onClick={() => workspace.activate(tab)}
-                style={{ ...SMALL_BUTTON, backgroundColor: "transparent" }}
+                style={{
+                  height: 34,
+                  gap: 8,
+                  paddingLeft: 13,
+                  paddingRight: 6,
+                  paddingTop: 0,
+                  paddingBottom: 0,
+                  borderRadius: 0,
+                  borderWidth: 1,
+                  borderColor: "transparent",
+                  backgroundColor: "transparent",
+                  focusVisible: { borderColor: theme().accentText },
+                }}
               >
+                <View
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor:
+                      connectionHex(tab.connection.saved.colour) ?? theme().textFaint,
+                  }}
+                />
                 <Text
                   style={{
                     fontSize: 12,
-                    color: isActive(tab) ? props.theme().text : props.theme().textMuted,
+                    whiteSpace: "nowrap",
+                    color: isActive(tab) ? theme().text : theme().textMuted,
                   }}
                 >
                   {`${tab.title} · ${tab.connection.saved.name}`}
                 </Text>
               </Button>
-              <Button
+              <IconButton
+                theme={theme}
                 testId={`close-tab-${tab.id}`}
+                icon="close"
+                label="Close tab"
+                size={20}
                 onClick={() => void workspace.closeTab(tab)}
-                style={{ ...SMALL_BUTTON, backgroundColor: "transparent" }}
-              >
-                <Text style={{ fontSize: 12, color: props.theme().textMuted }}>×</Text>
-              </Button>
+              />
             </View>
           )}
         </For>
-        <Button
-          testId="new-query-tab"
-          onClick={() => void workspace.newTab()}
-          style={{ ...SMALL_BUTTON, backgroundColor: "transparent" }}
-        >
-          <Text style={{ fontSize: 12, color: props.theme().textMuted }}>+</Text>
-        </Button>
+        <View style={{ paddingLeft: 5 }}>
+          <IconButton
+            theme={theme}
+            testId="new-query-tab"
+            icon="plus"
+            label="New query tab"
+            onClick={() => void workspace.newTab()}
+          />
+        </View>
       </View>
       <For each={workspace.tabs()}>
         {(tab) => (
           <View style={paneStyle(isActive(tab))}>
-            <SqlEditor tab={tab} theme={props.theme} />
+            <SqlEditor tab={tab} theme={theme} />
           </View>
         )}
       </For>
@@ -120,17 +250,23 @@ function Outcome(props: { result: StatementResult; theme: Accessor<ShellTheme> }
   return (
     <Switch>
       <Match when={as("running")}>
-        <Text testId="result-running" style={{ fontSize: 12, color: props.theme().textMuted }}>
+        <Text
+          testId="result-running"
+          style={{ fontSize: 13, padding: 14, color: props.theme().textMuted }}
+        >
           Running…
         </Text>
       </Match>
       <Match when={as("error")}>
-        <Text testId="result-error" style={{ fontSize: 12, color: ERROR_COLOUR }}>
-          {as("error")?.message}
-        </Text>
+        <View style={{ padding: 14 }}>
+          <Notice theme={props.theme} testId="result-error" text={as("error")?.message ?? ""} />
+        </View>
       </Match>
       <Match when={as("command")}>
-        <Text testId="result-command" style={{ fontSize: 12, color: props.theme().text }}>
+        <Text
+          testId="result-command"
+          style={{ fontSize: 13, padding: 14, color: props.theme().success }}
+        >
           {`Done${
             as("command")?.rowsAffected == null ? "" : `, ${as("command")?.rowsAffected} rows affected`
           } · ${Math.round(as("command")?.durationMs ?? 0)} ms`}
@@ -152,21 +288,62 @@ export function ResultsPane(props: PaneProps) {
   return (
     <For each={workspace.tabs()}>
       {(tab) => (
-        <View style={{ ...paneStyle(workspace.activeTab() === tab), gap: 6 }}>
+        <View style={paneStyle(workspace.activeTab() === tab)}>
+          <Show when={tab.view().results.length === 0}>
+            <Text
+              testId="results-empty"
+              style={{ fontSize: 13, padding: 14, color: props.theme().textMuted }}
+            >
+              {`Results appear here. ${formatShortcut("cmd-enter")} runs the statement at the caret.`}
+            </Text>
+          </Show>
           <Show when={tab.view().results.length > 1}>
-            <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 4 }}>
+            <View
+              style={{
+                display: "flex",
+                flexDirection: "row",
+                flexWrap: "wrap",
+                flexShrink: 0,
+                gap: 4,
+                paddingLeft: 10,
+                paddingRight: 10,
+                paddingTop: 4,
+                paddingBottom: 6,
+              }}
+            >
               <For each={tab.view().results}>
                 {(result, index) => (
                   <Button
                     testId={`result-tab-${index() + 1}`}
                     onClick={() => workspace.showResult(tab, result)}
+                    tabIndex={0}
                     style={{
-                      ...SMALL_BUTTON,
+                      height: 24,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 0,
+                      paddingBottom: 0,
+                      borderRadius: 5,
+                      borderWidth: 1,
+                      borderColor: "transparent",
                       backgroundColor:
-                        tab.view().activeResult === result ? props.theme().hoverBg : "transparent",
+                        tab.view().activeResult === result
+                          ? props.theme().selectedBg
+                          : "transparent",
+                      hover: { backgroundColor: props.theme().hoverBg },
+                      focusVisible: { borderColor: props.theme().accentText },
                     }}
                   >
-                    <Text style={{ fontSize: 11, color: props.theme().text }}>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        fontFamily: MONO_FONT,
+                        color:
+                          result.outcome().kind === "error"
+                            ? props.theme().danger
+                            : props.theme().text,
+                      }}
+                    >
                       {`${index() + 1}: ${firstLine(result.sql)}`}
                     </Text>
                   </Button>
@@ -195,16 +372,21 @@ export function SchemaPane(props: PaneProps) {
   return (
     <>
       <Show when={props.workspace.connectError()}>
-        <Text testId="connect-error" style={{ fontSize: 12, color: ERROR_COLOUR }}>
-          {props.workspace.connectError()}
-        </Text>
+        <Notice
+          theme={props.theme}
+          testId="connect-error"
+          text={props.workspace.connectError()!}
+        />
       </Show>
       <For
         each={connections()}
         fallback={
-          <Text style={{ fontSize: 12, color: props.theme().textMuted }}>
-            Click a connection to browse its schema
-          </Text>
+          <>
+            <SectionHeading theme={props.theme} title="Schema" />
+            <Text style={{ fontSize: 12, paddingLeft: 8, color: props.theme().textMuted }}>
+              Connect to a database to browse it
+            </Text>
+          </>
         }
       >
         {(connection) => (
@@ -212,9 +394,7 @@ export function SchemaPane(props: PaneProps) {
             controller={connection.schema}
             quoteIdentifier={connection.driver.dialect.quoteIdentifier}
             onSelectTop100={(sql) => void props.workspace.openQuery(sql)}
-            textColor={props.theme().text}
-            mutedColor={props.theme().textMuted}
-            borderColor={props.theme().border}
+            theme={props.theme}
           />
         )}
       </For>
@@ -257,17 +437,19 @@ export function StatusLine(props: PaneProps) {
         alignItems: "center",
         gap: 8,
         flexGrow: 1,
+        width: 0,
         minWidth: 0,
       }}
     >
       <Text
         testId="status-text"
         style={{
+          ...ONE_LINE,
           fontSize: 11,
-          color: props.theme().textMuted,
-          whiteSpace: "nowrap",
-          textOverflow: "ellipsis",
-          overflow: "hidden",
+          color:
+            session()?.state === "disconnected" || session()?.transactionState === "failed"
+              ? props.theme().danger
+              : props.theme().textMuted,
         }}
       >
         {text()}
@@ -276,9 +458,24 @@ export function StatusLine(props: PaneProps) {
         <Button
           testId="reconnect-button"
           onClick={() => void workspace.reconnect(workspace.activeTab()!)}
-          style={{ paddingLeft: 6, paddingRight: 6, borderRadius: 4 }}
+          tabIndex={0}
+          style={{
+            height: 20,
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingTop: 0,
+            paddingBottom: 0,
+            borderRadius: 4,
+            borderWidth: 1,
+            borderColor: "transparent",
+            backgroundColor: props.theme().accent,
+            hover: { backgroundColor: props.theme().accentHover },
+            focusVisible: { borderColor: props.theme().text },
+          }}
         >
-          <Text style={{ fontSize: 11, color: props.theme().text }}>Reconnect</Text>
+          <Text style={{ fontSize: 11, fontWeight: 600, color: props.theme().onAccent }}>
+            Reconnect
+          </Text>
         </Button>
       </Show>
     </View>

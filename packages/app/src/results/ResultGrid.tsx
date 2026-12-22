@@ -13,7 +13,8 @@ import {
   type DataGridColumn,
   type DataGridController,
 } from "@solo/solid"
-import { MONO_FONT, type ShellTheme } from "../shell/theme"
+import { MONO_FONT, soloTheme, type ShellTheme } from "../shell/theme"
+import { ONE_LINE } from "../ui/controls"
 import { columnWidths, displayCell, rowsAsCsv, viewCell } from "./cells"
 import type { ResultLimits, ResultSet, ResultView } from "./result-set"
 
@@ -101,7 +102,6 @@ export function ResultGrid(props: ResultGridProps) {
         flexGrow: 1,
         height: 0,
         minHeight: 0,
-        gap: 6,
       }}
     >
       <DataGrid
@@ -121,26 +121,54 @@ export function ResultGrid(props: ResultGridProps) {
           const cell = rows.rows[event.row]?.[event.column]
           if (cell) setViewed({ title: rows.columns[event.column]!.name, cell })
         }}
-        theme={{ appearance: props.theme().appearance, bg: props.theme().surface }}
+        theme={{ ...soloTheme(props.theme()), bg: props.theme().bg }}
         style={{ flexGrow: 1, height: 0, minHeight: 0, fontSize: FONT_SIZE }}
       />
       <View
         style={{
           display: "flex",
           flexDirection: "row",
-          justifyContent: "space-between",
           alignItems: "center",
+          height: 30,
+          flexShrink: 0,
+          gap: 8,
+          paddingLeft: 14,
+          paddingRight: 8,
+          borderTopWidth: 1,
+          borderColor: props.theme().border,
         }}
       >
-        <Text testId="result-summary" style={{ fontSize: 11, color: props.theme().textMuted }}>
+        <Text
+          testId="result-summary"
+          style={{
+            ...ONE_LINE,
+            flexGrow: 1,
+            width: 0,
+            fontSize: 12,
+            color: rows.view().state === "error" ? props.theme().danger : props.theme().textMuted,
+          }}
+        >
           {`${describeRows(rows.view(), rows.limits)} · ${Math.round(props.durationMs)} ms`}
         </Text>
         <Button
           testId="freeze-first-column"
           onClick={() => setFrozen((value) => !value)}
-          style={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
+          tabIndex={0}
+          style={{
+            height: 22,
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingTop: 0,
+            paddingBottom: 0,
+            borderRadius: 4,
+            borderWidth: 1,
+            borderColor: "transparent",
+            backgroundColor: frozen() ? props.theme().selectedBg : "transparent",
+            hover: { backgroundColor: props.theme().hoverBg },
+            focusVisible: { borderColor: props.theme().accentText },
+          }}
         >
-          <Text style={{ fontSize: 11, color: props.theme().text }}>
+          <Text style={{ fontSize: 12, color: props.theme().textMuted }}>
             {frozen() ? "Unfreeze first column" : "Freeze first column"}
           </Text>
         </Button>
@@ -152,16 +180,20 @@ export function ResultGrid(props: ResultGridProps) {
           if (!open) setViewed(null)
         }}
         title={viewed()?.title}
-        style={{ width: 640 }}
+        theme={soloTheme(props.theme())}
+        style={{ width: 640, backgroundColor: props.theme().raisedBg }}
       >
         <Show when={viewed()}>
           <textarea
             testId="cell-viewer-text"
             readOnly
             value={viewCell(viewed()!.cell)}
-            theme={{ appearance: props.theme().appearance }}
+            theme={soloTheme(props.theme())}
             style={{
               height: 360,
+              padding: 10,
+              borderRadius: 6,
+              backgroundColor: props.theme().bg,
               fontFamily: MONO_FONT,
               fontSize: 12,
               color: props.theme().text,

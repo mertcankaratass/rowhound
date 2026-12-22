@@ -1,11 +1,15 @@
 import { describe, expect, test } from "vitest"
-import { createSignal } from "solid-js"
-import type { SystemAppearance } from "@solo/solid"
+import { createSignal, flush } from "solid-js"
+import { flushMutations, type SystemAppearance } from "@solo/solid"
 import type { Driver } from "@rowhound/driver-api"
 import { findByTestId, mountApp, subtreeText } from "./test-renderer"
-import { ConnectionManager } from "../src/connections/ConnectionManager"
+import {
+  ConnectionManager,
+  type ConnectionManagerActions,
+} from "../src/connections/ConnectionManager"
 import type { ConnectionStore, SavedConnection } from "../src/connections/store"
 import { AppShell } from "../src/shell/AppShell"
+import { getShellTheme } from "../src/shell/theme"
 
 const mockSqliteDriver: Driver = {
   id: "sqlite",
@@ -63,7 +67,7 @@ function createFakeStore(initial: SavedConnection[]): ConnectionStore {
 }
 
 describe("ConnectionManager UI (#19)", () => {
-  test("renders interactive inputs, file browse, edit/delete actions, and file drop listener inside AppShell", () => {
+  test("lists connections in the sidebar and opens the form in a dialog", () => {
     const saved: SavedConnection = {
       id: "conn-1",
       name: "Local DB",
@@ -76,6 +80,7 @@ describe("ConnectionManager UI (#19)", () => {
     const [connections, setConnections] = createSignal<SavedConnection[]>([saved])
     const [appearance] = createSignal<SystemAppearance>("dark")
     const store = createFakeStore([saved])
+    let actions: ConnectionManagerActions | undefined
 
     const root = mountApp(() => (
       <AppShell
@@ -83,6 +88,10 @@ describe("ConnectionManager UI (#19)", () => {
         platform="linux"
         connections={
           <ConnectionManager
+            theme={() => getShellTheme(appearance())}
+            onReady={(ready) => {
+              actions = ready
+            }}
             drivers={[mockSqliteDriver, mockPgDriver]}
             store={store}
             connections={connections()}
@@ -97,15 +106,22 @@ describe("ConnectionManager UI (#19)", () => {
       expect(mgr).toBeDefined()
       expect(mgr?.events.has("fileDrop")).toBe(true)
 
-      // Saved connection row shows label, name, RO badge, Edit and Delete buttons
+      // Saved connection row shows its label, name, read-only state and Edit button
       const item = findByTestId(root.renderer, "connection-item-conn-1")
       expect(item).toBeDefined()
       const itemText = subtreeText(root.renderer, item!)
-      expect(itemText).toContain("[DEV]")
+      expect(itemText).toContain("DEV")
       expect(itemText).toContain("Local DB")
-      expect(itemText).toContain("(RO)")
+      expect(itemText).toContain("SQLite, read-only")
       expect(findByTestId(root.renderer, "edit-connection-conn-1")).toBeDefined()
-      expect(findByTestId(root.renderer, "delete-connection-conn-1")).toBeDefined()
+      expect(findByTestId(root.renderer, "new-connection-button")).toBeDefined()
+      expect(findByTestId(root.renderer, "open-db-file-button")).toBeDefined()
+
+      // The form is closed until it is asked for
+      expect(findByTestId(root.renderer, "connection-form")).toBeUndefined()
+      actions?.newConnection()
+      flush()
+      flushMutations(root.renderer)
 
       // Interactive <input> elements are wired with onChange listeners
       const nameInput = findByTestId(root.renderer, "connection-name-input")
@@ -117,11 +133,10 @@ describe("ConnectionManager UI (#19)", () => {
       expect(pathInput?.events.has("change")).toBe(true)
       expect(findByTestId(root.renderer, "field-browse-path")).toBeDefined()
 
-      // Test, Save, New, and Open file buttons are present
+      // A new connection can be tested and saved, but there is nothing to delete yet
       expect(findByTestId(root.renderer, "test-connection-button")).toBeDefined()
       expect(findByTestId(root.renderer, "save-connection-button")).toBeDefined()
-      expect(findByTestId(root.renderer, "new-connection-button")).toBeDefined()
-      expect(findByTestId(root.renderer, "open-db-file-button")).toBeDefined()
+      expect(findByTestId(root.renderer, "delete-connection-button")).toBeUndefined()
     } finally {
       root.unmount()
     }

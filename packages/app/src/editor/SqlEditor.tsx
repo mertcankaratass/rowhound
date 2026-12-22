@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, Show, type Accessor } from "solid-js"
 import type { SyntaxErrorSpan } from "@rowhound/sql-syntax"
 import { Text, View, type EventPayload, type TextareaController } from "@solo/solid"
-import { MONO_FONT, type ShellTheme } from "../shell/theme"
+import { MONO_FONT, soloTheme, type ShellTheme } from "../shell/theme"
 import type { QueryTab } from "../workspace/workspace"
 import type { HighlightUpdate } from "./highlight"
 import { findSyntaxError } from "./syntax-error"
@@ -72,20 +72,33 @@ export function SqlEditor(props: SqlEditorProps) {
         captureKeys={["enter", "tab"]}
         onChange={handleChange}
         onKeyDown={handleKeyDown}
-        theme={{ appearance: props.theme().appearance }}
+        theme={soloTheme(props.theme())}
         style={{
           flexGrow: 1,
           height: 0,
           minHeight: 0,
           fontFamily: MONO_FONT,
           fontSize: 13,
+          lineHeight: 20,
+          paddingLeft: 14,
+          paddingRight: 14,
+          paddingTop: 10,
+          paddingBottom: 10,
           color: props.theme().text,
         }}
       />
       <Show when={error()}>
         <Text
           testId="syntax-error"
-          style={{ fontSize: 11, color: "#ef4444", paddingTop: 4, lineClamp: 2 }}
+          style={{
+            fontSize: 12,
+            color: props.theme().danger,
+            flexShrink: 0,
+            paddingLeft: 14,
+            paddingRight: 14,
+            paddingBottom: 6,
+            lineClamp: 2,
+          }}
         >
           {error()?.message}
         </Text>
