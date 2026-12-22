@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DriverConnection } from "@rowhound/driver-api"
@@ -8,10 +8,17 @@ import { sqliteDriver } from "../src/index.ts"
 
 const tempDirs: string[] = []
 
-function makeTempDbPath(name = "test.sqlite"): string {
+function makeTempPath(name: string): string {
   const dir = mkdtempSync(join(tmpdir(), "rowhound-sqlite-"))
   tempDirs.push(dir)
   return join(dir, name)
+}
+
+/** An empty file, which SQLite opens as an empty database. */
+function makeTempDbPath(): string {
+  const dbPath = makeTempPath("test.sqlite")
+  writeFileSync(dbPath, "")
+  return dbPath
 }
 
 afterEach(async () => {
@@ -34,6 +41,33 @@ describe("sqliteDriver", () => {
     expect(sqliteDriver.dialect.base).toBe("sqlite")
     expect(sqliteDriver.dialect.identifierQuotes).toBe('`"[')
     expect(sqliteDriver.dialect.quoteIdentifier('my "col"')).toBe('"my ""col"""')
+  })
+
+  test("creates a database file that can be written to, and never replaces a file", async () => {
+    const dbPath = makeTempPath("new.sqlite")
+    await sqliteDriver.createDatabase!(dbPath)
+
+    const session = await sqliteDriver.connect({ path: dbPath }, {}, { readOnly: false })
+    await session.execute("CREATE TABLE t (id INTEGER)").rowsAffected()
+    await session.close()
+
+    const before = readFileSync(dbPath)
+    expect(await sqliteDriver.createDatabase!(dbPath).catch((error) => error)).toMatchObject({
+      kind: "other",
+      message: `A file already exists at ${dbPath}`,
+    })
+    expect(readFileSync(dbPath).equals(before)).toBe(true)
+  })
+
+  test("reports a missing file instead of creating it", async () => {
+    const dbPath = makeTempPath("typo.sqlite")
+    for (const readOnly of [false, true]) {
+      expect(await sqliteDriver.connect({ path: dbPath }, {}, { readOnly }).catch((error) => error)).toMatchObject({
+        kind: "other",
+        message: `Database file not found: ${dbPath}`,
+      })
+    }
+    expect(existsSync(dbPath)).toBe(false)
   })
 
   test("streams rows in batches, encodes types, and reports rowsAffected for writes", async () => {

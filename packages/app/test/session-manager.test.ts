@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -19,7 +19,9 @@ const tempDirs: string[] = []
 function makeDbPath(): string {
   const dir = mkdtempSync(join(tmpdir(), "rowhound-sessmgr-"))
   tempDirs.push(dir)
-  return join(dir, "test.sqlite")
+  const dbPath = join(dir, "test.sqlite")
+  writeFileSync(dbPath, "")
+  return dbPath
 }
 
 afterEach(() => {

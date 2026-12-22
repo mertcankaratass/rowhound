@@ -1,5 +1,10 @@
 import { basename, extname } from "node:path"
-import { selectFiles, type SelectFilesOptions } from "@solo/solid"
+import {
+  selectFiles,
+  selectSavePath,
+  type SelectFilesOptions,
+  type SelectSavePathOptions,
+} from "@solo/solid"
 import {
   createSystemSshTunnel,
   DriverConnection,
@@ -235,4 +240,34 @@ export async function openDatabaseFilesDialog(
     if (draft) drafts.push(draft)
   }
   return drafts
+}
+
+/**
+ * Asks where to put a new database file and creates it there. Returns a
+ * connection that may write to it, or `null` when the user cancels.
+ */
+export async function createDatabaseFile(
+  driver: Driver,
+  picker: (options?: SelectSavePathOptions) => Promise<string | null> = selectSavePath,
+): Promise<SavedConnection | null> {
+  const opensWithDriver = (path: string) =>
+    connectionFromDatabaseFile(path)?.driverId === driver.id
+  const extension = DATABASE_FILE_EXTENSIONS.find((ext) => opensWithDriver(`database${ext}`))
+  if (!driver.createDatabase || !extension) {
+    throw new Error(`${driver.displayName} cannot create database files`)
+  }
+
+  const chosen = await picker({ suggestedName: `database${extension}` })
+  if (!chosen) return null
+  const path = opensWithDriver(chosen) ? chosen : `${chosen}${extension}`
+  await driver.createDatabase(path)
+
+  const draft = connectionFromDatabaseFile(path)!
+  // Zova opens files read-only unless its own form field says otherwise.
+  const hasReadOnlyField = driver.connectionFields.some((field) => field.name === "readOnly")
+  return {
+    ...draft,
+    config: { ...draft.config, ...(hasReadOnlyField ? { readOnly: "false" } : {}) },
+    readOnly: false,
+  }
 }

@@ -1,6 +1,6 @@
 import { Database as SqliteDatabase } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { DriverError } from "@rowhound/driver-api"
@@ -38,6 +38,36 @@ describe("@rowhound/driver-zova (#15)", () => {
     const native = loadZovaNative()
     expect(typeof native.NativeDatabase.open).toBe("function")
     expect(typeof native.NativeDatabase.create).toBe("function")
+  })
+
+  test("creates a database file that can be written to, and never replaces a file", async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = join(dir, "new.zova")
+      await zovaDriver.createDatabase!(dbPath)
+
+      const config = { path: dbPath, readOnly: "false" }
+      const session = await zovaDriver.connect(config, {}, { readOnly: false })
+      await session.execute("CREATE TABLE t (id INTEGER)").rowsAffected()
+      await session.close()
+
+      const before = readFileSync(dbPath)
+      expect(await zovaDriver.createDatabase!(dbPath).catch((error) => error)).toMatchObject({
+        kind: "other",
+        message: `A file already exists at ${dbPath}`,
+      })
+      expect(readFileSync(dbPath).equals(before)).toBe(true)
+    })
+  })
+
+  test("reports a missing file instead of calling it a wrong format", async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = join(dir, "typo.zova")
+      expect(await zovaDriver.connect({ path: dbPath }, {}, { readOnly: false }).catch((error) => error)).toMatchObject({
+        kind: "other",
+        message: `Database file not found: ${dbPath}`,
+      })
+      expect(existsSync(dbPath)).toBe(false)
+    })
   })
 
   test("opens read-only by default even when host passes readOnly: false", async () => {

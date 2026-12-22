@@ -10,6 +10,7 @@ export function Welcome(props: {
   theme: Accessor<ShellTheme>
   hasConnections: boolean
   onNewConnection: () => void
+  onNewDatabaseFile: () => void
   onOpenDatabaseFile: () => void
 }) {
   const [width, setWidth] = createSignal(0)
@@ -41,9 +42,9 @@ export function Welcome(props: {
         <Text style={{ fontSize: 14, lineHeight: 21, color: props.theme().textMuted }}>
           {props.hasConnections
             ? "Click a connection in the sidebar, or add another one."
-            : "Open a SQLite or Zova file, or enter the details of a PostgreSQL server."}
+            : "Open or create a SQLite or Zova file, or enter the details of a PostgreSQL server."}
         </Text>
-        <View style={{ display: "flex", flexDirection: "row", gap: 8, paddingTop: 10 }}>
+        <View style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: 8, paddingTop: 10 }}>
           <ActionButton
             theme={props.theme}
             testId="welcome-new-connection"
@@ -58,6 +59,13 @@ export function Welcome(props: {
             label="Open database file"
             hint={formatShortcut("cmd-o")}
             onClick={props.onOpenDatabaseFile}
+          />
+          <ActionButton
+            theme={props.theme}
+            testId="welcome-new-file"
+            label="New database file"
+            hint={formatShortcut("cmd-shift-n")}
+            onClick={props.onNewDatabaseFile}
           />
         </View>
       </View>

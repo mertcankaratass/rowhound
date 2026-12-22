@@ -90,6 +90,7 @@ function RowhoundApp() {
       appearance={appearance}
       handlers={{
         onNewConnection: () => connectionActions?.newConnection(),
+        onNewDatabaseFile: () => connectionActions?.newDatabaseFile(),
         onOpenDatabaseFile: () => connectionActions?.openDatabaseFiles(),
         onOpenSettings: () => setSettingsOpen(true),
         onNewQueryTab: () => void workspace.newTab(),
@@ -131,6 +132,7 @@ function RowhoundApp() {
             theme={theme}
             hasConnections={connections().length > 0}
             onNewConnection={() => connectionActions?.newConnection()}
+            onNewDatabaseFile={() => connectionActions?.newDatabaseFile()}
             onOpenDatabaseFile={() => connectionActions?.openDatabaseFiles()}
           />
         )

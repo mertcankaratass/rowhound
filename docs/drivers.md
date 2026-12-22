@@ -56,6 +56,9 @@ All types live in `@rowhound/driver-api` (`packages/driver-api/src/types.ts`):
 - **`Driver`** describes the database, its connection form (`connectionFields`),
   which fields are secrets (`secretFields`), optional `network` fields for SSH
   tunneling, optional `parseUrl`, its `Dialect`, and `connect(config, secrets, { readOnly })`.
+  A driver whose databases are files may also have `createDatabase(path)`, which
+  creates an empty database and rejects when a file already exists at `path`.
+  `connect` must not create a missing file.
 - **`Session`** represents one open database connection:
   - `introspect`: lists schemas, objects (`table`, `view`, `materialized-view`),
     and table/view details (`columns`, `indexes`, `constraints`).

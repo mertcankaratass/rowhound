@@ -12,8 +12,9 @@ const workerBuiltins = [
 const driverZovaNative = new URL("../driver-zova/src/native.ts", import.meta.url)
 
 /**
- * An inlined Worker runs from a `blob:` URL, where Bun cannot look a package up by name.
- * Gives Zova's native addon its full path instead, so the build runs only from this checkout.
+ * Bun cannot look Zova's native addon up by name from an inlined Worker, which runs from a
+ * `blob:` URL, or from `dist`, because only driver-zova depends on it. Gives the addon its full
+ * path instead, so the build runs only from this checkout.
  */
 function zovaNativePath(): Plugin {
   const require = createRequire(driverZovaNative)
@@ -33,7 +34,7 @@ function zovaNativePath(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [solidUniversal()],
+  plugins: [solidUniversal(), zovaNativePath()],
   worker: {
     format: "es",
     plugins: () => [zovaNativePath()],

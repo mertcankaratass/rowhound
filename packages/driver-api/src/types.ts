@@ -133,6 +133,11 @@ export interface Driver {
   network?: { hostField: string; portField: string }
   parseUrl?(url: string): { config: Record<string, string>; secrets: Record<string, string> }
   dialect: Dialect
+  /**
+   * Creates an empty database file at `path`. Rejects when a file already
+   * exists there. Omitted by drivers whose databases are not files.
+   */
+  createDatabase?(path: string): Promise<void>
   connect(
     config: Record<string, string>,
     secrets: Record<string, string>,

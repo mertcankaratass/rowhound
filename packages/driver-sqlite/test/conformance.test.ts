@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runDriverConformance, type ConformanceFixture } from "@rowhound/driver-api"
@@ -11,6 +11,7 @@ const sqliteFixture: ConformanceFixture = {
   async setup() {
     const dir = mkdtempSync(join(tmpdir(), "rowhound-conformance-sqlite-"))
     const dbPath = join(dir, "conformance.sqlite")
+    writeFileSync(dbPath, "")
     return {
       config: { path: dbPath, busyTimeout: "2000" },
       secrets: {},

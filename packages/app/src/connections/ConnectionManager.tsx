@@ -16,6 +16,7 @@ import {
 import { Icon } from "../ui/Icon"
 import {
   connectionFromDatabaseFile,
+  createDatabaseFile,
   openDatabaseFilesDialog,
   testConnection,
   type ConnectionTestResult,
@@ -34,6 +35,7 @@ import {
 
 export interface ConnectionManagerActions {
   newConnection: () => void
+  newDatabaseFile: () => void
   openDatabaseFiles: () => void
 }
 
@@ -58,6 +60,8 @@ export function ConnectionManager(props: ConnectionManagerProps) {
   const defaultDriver = props.drivers[0]
   const theme = props.theme
   const [formOpen, setFormOpen] = createSignal(false)
+  const [newFileOpen, setNewFileOpen] = createSignal(false)
+  const [creatingFile, setCreatingFile] = createSignal(false)
   const [testing, setTesting] = createSignal(false)
   const [selectedDriverId, setSelectedDriverId] = createSignal(defaultDriver?.id ?? "")
   const [activeTab, setActiveTab] = createSignal<ConnectionFormTab>("General")
@@ -180,6 +184,29 @@ export function ConnectionManager(props: ConnectionManagerProps) {
       props.onConnectionsChange(await props.store.load())
     } catch (error) {
       setErrors([error instanceof Error ? error.message : String(error)])
+    }
+  }
+
+  function openNewDatabaseFile() {
+    setErrors([])
+    setNewFileOpen(true)
+  }
+
+  async function handleCreateDatabaseFile(driver: Driver) {
+    setErrors([])
+    setCreatingFile(true)
+    try {
+      const created = await createDatabaseFile(driver)
+      if (!created) return
+      await props.store.saveConnection(created)
+      props.onConnectionsChange(await props.store.load())
+      setNewFileOpen(false)
+      props.onConnect?.(created)
+    } catch (error) {
+      // A DriverError is a plain object with a message.
+      setErrors([(error as { message?: string }).message ?? String(error)])
+    } finally {
+      setCreatingFile(false)
     }
   }
 
@@ -309,6 +336,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
 
   props.onReady?.({
     newConnection: openNewConnection,
+    newDatabaseFile: openNewDatabaseFile,
     openDatabaseFiles: () => void handleOpenDatabaseFiles(),
   })
 
@@ -689,6 +717,13 @@ export function ConnectionManager(props: ConnectionManagerProps) {
       <SectionHeading theme={theme} title="Connections">
         <IconButton
           theme={theme}
+          testId="new-db-file-button"
+          icon="newDatabase"
+          label="New database file"
+          onClick={openNewDatabaseFile}
+        />
+        <IconButton
+          theme={theme}
           testId="open-db-file-button"
           icon="folder"
           label="Open a database file"
@@ -806,7 +841,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
         )}
       </For>
 
-      <Show when={errors().length > 0 && !formOpen()}>
+      <Show when={errors().length > 0 && !formOpen() && !newFileOpen()}>
         <Notice theme={theme} testId="connections-error" text={errors().join("; ")} />
       </Show>
 
@@ -819,6 +854,41 @@ export function ConnectionManager(props: ConnectionManagerProps) {
         style={{ width: 500, backgroundColor: theme().raisedBg }}
       >
         <Show when={formOpen()}>{connectionForm()}</Show>
+      </Dialog>
+
+      <Dialog
+        testId="new-database-dialog"
+        open={newFileOpen()}
+        onOpenChange={setNewFileOpen}
+        title="New database file"
+        theme={soloTheme(theme())}
+        style={{ width: 400, backgroundColor: theme().raisedBg }}
+      >
+        <Show when={newFileOpen()}>
+          <View style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Text style={{ fontSize: 12, lineHeight: 17, color: theme().textMuted }}>
+              Choose the type of database, then where to save the file.
+            </Text>
+            <Show when={errors().length > 0}>
+              <Notice theme={theme} testId="new-database-error" text={errors().join("; ")} />
+            </Show>
+            <View style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+              <For each={props.drivers.filter((driver) => driver.createDatabase)}>
+                {(driver) => (
+                  <ActionButton
+                    theme={theme}
+                    testId={`create-database-${driver.id}`}
+                    label={`${driver.displayName}…`}
+                    disabled={creatingFile()}
+                    onClick={() => void handleCreateDatabaseFile(driver)}
+                  />
+                )}
+              </For>
+              <View style={{ flexGrow: 1 }} />
+              <ActionButton theme={theme} label="Cancel" onClick={() => setNewFileOpen(false)} />
+            </View>
+          </View>
+        </Show>
       </Dialog>
     </View>
   )

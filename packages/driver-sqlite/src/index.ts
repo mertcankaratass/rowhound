@@ -1,4 +1,5 @@
 import { Database, type Statement } from "bun:sqlite"
+import { existsSync, writeFileSync } from "node:fs"
 import {
   createDriverError,
   encodeValue,
@@ -356,6 +357,18 @@ export const sqliteDriver: Driver = {
   ],
   dialect: sqliteDialect,
 
+  async createDatabase(path): Promise<void> {
+    try {
+      // SQLite treats an empty file as an empty database. "wx" fails if the file exists.
+      writeFileSync(path, "", { flag: "wx" })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        throw createDriverError("other", `A file already exists at ${path}`)
+      }
+      throw mapSqliteError(error)
+    }
+  },
+
   async connect(config, _secrets, options): Promise<Session> {
     const path = config.path?.trim()
     if (!path) {
@@ -372,9 +385,12 @@ export const sqliteDriver: Driver = {
     try {
       db = options.readOnly
         ? new Database(path, { readonly: true, safeIntegers: true })
-        : new Database(path, { create: true, safeIntegers: true })
+        : new Database(path, { readwrite: true, safeIntegers: true })
       db.run(`PRAGMA busy_timeout = ${busyTimeout}`)
     } catch (error) {
+      if (path !== ":memory:" && !existsSync(path)) {
+        throw createDriverError("other", `Database file not found: ${path}`)
+      }
       throw mapSqliteError(error)
     }
 

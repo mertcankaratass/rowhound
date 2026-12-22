@@ -3,6 +3,7 @@ import type { ApplicationCommand } from "@solo/solid"
 export interface ShellCommandHandlers {
   onNewConnection?: () => void
   onNewQueryTab?: () => void
+  onNewDatabaseFile?: () => void
   onOpenDatabaseFile?: () => void
   onOpenSettings?: () => void
   onRunStatement?: () => void
@@ -75,6 +76,13 @@ export function createAppCommands(
       shortcut: "cmd-t",
       menu: "File",
       run: () => (handlers.onNewQueryTab ?? noop)(),
+    },
+    {
+      id: "file.newDatabase",
+      label: "New Database File…",
+      shortcut: "cmd-shift-n",
+      menu: "File",
+      run: () => (handlers.onNewDatabaseFile ?? noop)(),
     },
     {
       id: "file.openDatabase",

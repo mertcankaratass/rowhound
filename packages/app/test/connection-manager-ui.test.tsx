@@ -22,6 +22,7 @@ const mockSqliteDriver: Driver = {
     base: "sqlite",
     quoteIdentifier: (n) => `"${n}"`,
   },
+  async createDatabase() {},
   async connect() {
     throw new Error("not used in UI render test")
   },
@@ -137,6 +138,33 @@ describe("ConnectionManager UI (#19)", () => {
       expect(findByTestId(root.renderer, "test-connection-button")).toBeDefined()
       expect(findByTestId(root.renderer, "save-connection-button")).toBeDefined()
       expect(findByTestId(root.renderer, "delete-connection-button")).toBeUndefined()
+    } finally {
+      root.unmount()
+    }
+  })
+
+  test("offers a new database file only for drivers that can create one", () => {
+    let actions: ConnectionManagerActions | undefined
+    const root = mountApp(() => (
+      <ConnectionManager
+        theme={() => getShellTheme("dark")}
+        onReady={(ready) => {
+          actions = ready
+        }}
+        drivers={[mockSqliteDriver, mockPgDriver]}
+        store={createFakeStore([])}
+        connections={[]}
+        onConnectionsChange={() => {}}
+      />
+    ))
+    try {
+      expect(findByTestId(root.renderer, "new-db-file-button")).toBeDefined()
+      expect(findByTestId(root.renderer, "create-database-sqlite")).toBeUndefined()
+      actions?.newDatabaseFile()
+      flush()
+      flushMutations(root.renderer)
+      expect(findByTestId(root.renderer, "create-database-sqlite")).toBeDefined()
+      expect(findByTestId(root.renderer, "create-database-postgres")).toBeUndefined()
     } finally {
       root.unmount()
     }

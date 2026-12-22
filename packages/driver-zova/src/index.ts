@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import {
   createDriverError,
   encodeValue,
@@ -482,6 +483,17 @@ export const zovaDriver: Driver = {
   ],
   dialect: zovaDialect,
 
+  async createDatabase(path): Promise<void> {
+    try {
+      loadZovaNative().NativeDatabase.create(path).close()
+    } catch (error) {
+      if (/ZOVA_DESTINATION_EXISTS/.test(String(error))) {
+        throw createDriverError("other", `A file already exists at ${path}`)
+      }
+      throw mapZovaError(error)
+    }
+  },
+
   async connect(config, _secrets, options): Promise<Session> {
     const path = config.path?.trim()
     if (!path) {
@@ -505,6 +517,9 @@ export const zovaDriver: Driver = {
       const { NativeDatabase } = loadZovaNative()
       db = NativeDatabase.open(path, { readOnly, busyTimeoutMs })
     } catch (error) {
+      if (!existsSync(path)) {
+        throw createDriverError("other", `Database file not found: ${path}`)
+      }
       throw mapZovaError(error)
     }
 

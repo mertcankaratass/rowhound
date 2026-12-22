@@ -14,6 +14,8 @@ const LARGE_MARK = dataUrl((largeLogo as string).replace(/<rect[^>]*>/, ""))
 const PATHS = {
   plus: "M8 3v10M3 8h10",
   close: "M4 4l8 8M12 4l-8 8",
+  newDatabase:
+    "M2.5 4c0-1 2-1.8 4.5-1.8s4.5.8 4.5 1.8-2 1.8-4.5 1.8S2.5 5 2.5 4zM2.5 4v7.5c0 1 1.9 1.8 4.3 1.8M11.5 4v3.5M12 9.5v5M9.5 12h5",
   folder: "M2 12.5v-9h4l1.5 2H14v7z",
   pencil: "M3 13l.7-3L10.5 3.2l2.3 2.3L6 12.3zM9 4.7L11.3 7",
   refresh: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.7h-2.7",

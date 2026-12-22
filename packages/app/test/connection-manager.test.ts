@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { classifySshStderr, createDriverError, type Driver, type WorkerLike } from "@rowhound/driver-api"
 import { postgresDriver } from "@rowhound/driver-postgres"
 import { sqliteDriver } from "@rowhound/driver-sqlite"
+import { zovaDriver } from "@rowhound/driver-zova"
 import {
   CONNECTIONS_SCHEMA_VERSION,
   createConnectionStore,
@@ -16,6 +17,7 @@ import {
 import {
   classifyConnectionError,
   connectionFromDatabaseFile,
+  createDatabaseFile,
   openDatabaseFilesDialog,
   testConnection,
 } from "../src/connections/connection-test.ts"
@@ -203,8 +205,7 @@ describe("Connection manager (#19)", () => {
     // 1. Real DriverConnection + SQLite Worker test
     const dir = makeTempDir()
     const dbPath = join(dir, "live.sqlite")
-    const session = await sqliteDriver.connect({ path: dbPath }, {}, { readOnly: false })
-    await session.close()
+    await sqliteDriver.createDatabase!(dbPath)
 
     const workerOk = await testConnection({
       driver: sqliteDriver,
@@ -381,5 +382,36 @@ describe("Connection manager (#19)", () => {
 
     const cancelled = await openDatabaseFilesDialog(async () => null)
     expect(cancelled).toEqual([])
+  })
+
+  test("creates a database file whose connection can write to it", async () => {
+    const dir = makeTempDir()
+    for (const [driver, chosen, created] of [
+      [sqliteDriver, "shop.db", "shop.db"],
+      [sqliteDriver, "shop", "shop.sqlite"],
+      [zovaDriver, "notes.zova", "notes.zova"],
+      [zovaDriver, "notes.txt", "notes.txt.zova"],
+    ] as const) {
+      const draft = await createDatabaseFile(driver, async () => join(dir, chosen))
+      expect(draft).toMatchObject({ name: created, driverId: driver.id, readOnly: false })
+      expect(draft?.config.path).toBe(join(dir, created))
+
+      const session = await driver.connect(draft!.config, {}, { readOnly: draft!.readOnly })
+      await session.execute("CREATE TABLE t (id INTEGER)").rowsAffected()
+      await session.close()
+    }
+  })
+
+  test("creates nothing when the save window is cancelled or the file exists", async () => {
+    const dir = makeTempDir()
+    expect(await createDatabaseFile(sqliteDriver, async () => null)).toBeNull()
+
+    const taken = join(dir, "taken.sqlite")
+    writeFileSync(taken, "keep me")
+    // The missing ending is added after the system's save window has checked the name.
+    await expect(
+      createDatabaseFile(sqliteDriver, async () => join(dir, "taken")),
+    ).rejects.toMatchObject({ message: `A file already exists at ${taken}` })
+    expect(readFileSync(taken, "utf8")).toBe("keep me")
   })
 })
