@@ -33,6 +33,7 @@ export interface AppShellProps {
   editor?: SoloSolidNode
   results?: SoloSolidNode
   status?: SoloSolidNode
+  dialogs?: SoloSolidNode
 }
 
 function isCommandEnabled(command: ApplicationCommand): boolean {
@@ -183,6 +184,8 @@ export function AppShell(props: AppShellProps) {
         display: "flex",
         flexDirection: "column",
         backgroundColor: theme().bg,
+        // Text without a colour of its own inherits this; the native default is black.
+        color: theme().text,
       }}
     >
       <Show when={shouldDrawInWindowMenuBar(platform)}>
@@ -213,6 +216,9 @@ export function AppShell(props: AppShellProps) {
               testId="connections-section"
               style={{
                 flexGrow: 1,
+                height: 0,
+                minHeight: 0,
+                overflowY: "scroll",
                 padding: 10,
                 borderBottomWidth: 1,
                 borderColor: theme().border,
@@ -234,7 +240,10 @@ export function AppShell(props: AppShellProps) {
             <View
               testId="schema-section"
               style={{
-                flexGrow: 2,
+                flexGrow: 1,
+                height: 0,
+                minHeight: 0,
+                overflowY: "scroll",
                 padding: 10,
                 display: "flex",
                 flexDirection: "column",
@@ -267,6 +276,8 @@ export function AppShell(props: AppShellProps) {
             testId="editor-pane"
             style={{
               flexGrow: 1,
+              height: 0,
+              minHeight: 0,
               padding: 12,
               borderBottomWidth: resultsOpen() ? 1 : 0,
               borderColor: theme().border,
@@ -290,6 +301,8 @@ export function AppShell(props: AppShellProps) {
               testId="results-pane"
               style={{
                 flexGrow: 1,
+                height: 0,
+                minHeight: 0,
                 padding: 12,
                 display: "flex",
                 flexDirection: "column",
@@ -329,6 +342,7 @@ export function AppShell(props: AppShellProps) {
           Theme: {appearance()}
         </Text>
       </View>
+      {props.dialogs}
     </View>
   )
 }

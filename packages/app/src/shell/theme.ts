@@ -1,5 +1,13 @@
 import type { SystemAppearance } from "@solo/solid"
 
+/** The monospace font Solo's own themes use on each platform. */
+export const MONO_FONT =
+  process.platform === "darwin"
+    ? "Menlo"
+    : process.platform === "win32"
+      ? "Consolas"
+      : "DejaVu Sans Mono"
+
 export interface ShellTheme {
   readonly appearance: SystemAppearance
   readonly bg: string

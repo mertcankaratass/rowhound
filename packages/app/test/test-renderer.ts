@@ -24,6 +24,8 @@ export class TestMockRenderer {
   readonly elements = new Map<number, MockElement>()
   rootId: number | null = null
   registeredCommands: RegisteredCommandDescriptor[] = []
+  /** The controller calls made on native elements, such as a grid's `setRows`. */
+  readonly elementCalls: { id: number; method: string; args: unknown }[] = []
 
   createElement(id: number, elementType: string): void {
     this.elements.set(id, {
@@ -189,6 +191,11 @@ export class TestMockRenderer {
       }
     }
     return destroyed
+  }
+
+  callElement(id: number, method: string, argsJson: string): string {
+    this.elementCalls.push({ id, method, args: JSON.parse(argsJson) })
+    return "null"
   }
 
   setApplicationCommands(json: string): void {

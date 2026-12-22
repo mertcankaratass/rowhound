@@ -1,10 +1,11 @@
 import { createSignal, type Accessor } from "solid-js"
-import type {
-  DbObject,
-  DbObjectKind,
-  DriverConnection,
-  Introspector,
-  ObjectDetail,
+import {
+  toDriverError,
+  type DbObject,
+  type DbObjectKind,
+  type DriverConnection,
+  type Introspector,
+  type ObjectDetail,
 } from "@rowhound/driver-api"
 
 export type { DbObject, DbObjectKind, Introspector, ObjectDetail }
@@ -165,7 +166,7 @@ export function createSchemaTreeController(
       const schemas = await introspect.schemas()
       setState((prev) => ({ ...prev, schemas, loadingSchemas: false }))
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = toDriverError(err).message
       setState((prev) => ({ ...prev, loadingSchemas: false, error: message }))
     }
   }
@@ -189,7 +190,7 @@ export function createSchemaTreeController(
         }
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = toDriverError(err).message
       setState((prev) => {
         const nextLoading = new Set(prev.loadingObjects)
         nextLoading.delete(schema)
@@ -218,7 +219,7 @@ export function createSchemaTreeController(
         }
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = toDriverError(err).message
       setState((prev) => {
         const nextLoading = new Set(prev.loadingDetails)
         nextLoading.delete(key)

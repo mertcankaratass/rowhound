@@ -57,6 +57,7 @@ export {
   escapeCsvField,
   exportQueryHandle,
   formatCsvCell,
+  rowToJsonObject,
   type ExportFormat,
   type ExportOptions,
   type ExportResult,

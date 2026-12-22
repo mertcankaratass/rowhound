@@ -19,12 +19,19 @@ import {
   type SavedConnection,
 } from "./store"
 
+export interface ConnectionManagerActions {
+  newConnection: () => void
+  openDatabaseFiles: () => void
+}
+
 export interface ConnectionManagerProps {
   drivers: readonly Driver[]
   store: ConnectionStore
   connections: readonly SavedConnection[]
   onConnectionsChange: (connections: SavedConnection[]) => void
   onConnect?: (connection: SavedConnection) => void
+  /** Receives the actions that menu commands share with this panel's buttons. */
+  onReady?: (actions: ConnectionManagerActions) => void
   /** Factory creating a Worker for the given driver id (used by Test through DriverConnection). */
   createWorkerForDriver?: (driverId: string) => WorkerLike | undefined
   /** Optional override for SSH tunnel creation (defaults to `createSystemSshTunnel`). */
@@ -275,6 +282,11 @@ export function ConnectionManager(props: ConnectionManagerProps) {
       setErrors([error instanceof Error ? error.message : String(error)])
     }
   }
+
+  props.onReady?.({
+    newConnection: () => resetFormForDriver(selectedDriverId()),
+    openDatabaseFiles: () => void handleOpenDatabaseFiles(),
+  })
 
   const formatTestResult = (res: ConnectionTestResult): string => {
     if (res.ok) return `Connected (${Math.round(res.durationMs)} ms)`

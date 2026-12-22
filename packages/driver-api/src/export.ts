@@ -72,7 +72,7 @@ export function cellToJsonValue(cell: CellValue): unknown {
   }
 }
 
-function rowToJsonObject(columns: Column[], row: Row): Record<string, unknown> {
+export function rowToJsonObject(columns: Column[], row: Row): Record<string, unknown> {
   const obj: Record<string, unknown> = {}
   for (let i = 0; i < columns.length; i++) {
     const baseName = columns[i]!.name

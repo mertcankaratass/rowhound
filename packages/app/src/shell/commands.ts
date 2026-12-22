@@ -4,6 +4,7 @@ export interface ShellCommandHandlers {
   onNewConnection?: () => void
   onNewQueryTab?: () => void
   onOpenDatabaseFile?: () => void
+  onOpenSettings?: () => void
   onRunStatement?: () => void
   onRunAllStatements?: () => void
   onCancelQuery?: () => void
@@ -81,6 +82,13 @@ export function createAppCommands(
       shortcut: "cmd-o",
       menu: "File",
       run: () => (handlers.onOpenDatabaseFile ?? noop)(),
+    },
+    {
+      id: "file.settings",
+      label: "Settings…",
+      shortcut: "cmd-,",
+      menu: "File",
+      run: () => (handlers.onOpenSettings ?? noop)(),
     },
     {
       id: "query.runStatement",
