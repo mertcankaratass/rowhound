@@ -237,7 +237,9 @@ describe("sqliteDriver", () => {
     const selB = await session.execute("SELECT id, body FROM notes ORDER BY id")
     expect(await selA.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
     expect(await selB.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
-    await expect(selA.fetch(10)).rejects.toMatchObject({ kind: "cancelled" })
+    // Not `expect().rejects`, which hangs in Bun 1.4.5 while waiting for a real Worker
+    const closed = await selA.fetch(10).catch((error) => error)
+    expect(closed).toMatchObject({ kind: "cancelled" })
     expect(await selB.fetch(10)).toEqual([[{ kind: "integer", value: 2 }, { kind: "text", value: "two" }]])
 
     const meta = await connection.metadata()
