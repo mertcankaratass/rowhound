@@ -1,5 +1,5 @@
 import { createSignal, For, Show, type Accessor } from "solid-js"
-import { Button, Dialog, Select, selectFiles, Switch, Text, View } from "@solo/solid"
+import { Button, Dialog, Select, selectFiles, Switch, Text, Tooltip, View } from "@solo/solid"
 import type { Driver, SshTunnelFactory, WorkerLike } from "@rowhound/driver-api"
 import { CONNECTION_COLOURS, type ConnectionColour } from "../safeguards"
 import { connectionHex, soloTheme, type ShellTheme } from "../shell/theme"
@@ -10,10 +10,11 @@ import {
   LabelChip,
   Notice,
   ONE_LINE,
+  PASS_DROPS,
   SectionHeading,
   TextField,
 } from "../ui/controls"
-import { Icon } from "../ui/Icon"
+import { DatabaseLogo, Icon } from "../ui/Icon"
 import {
   connectionFromDatabaseFile,
   createDatabaseFile,
@@ -29,6 +30,7 @@ import {
 } from "./form"
 import {
   SSH_SECRET_FIELDS,
+  type ConnectionFolder,
   type ConnectionStore,
   type SavedConnection,
 } from "./store"
@@ -41,6 +43,8 @@ export interface ConnectionManagerActions {
 
 export interface ConnectionManagerProps {
   theme: Accessor<ShellTheme>
+  /** Shows only logos, for a narrow sidebar. */
+  compact?: boolean
   /** The connection of the active query tab. */
   activeConnectionId?: string
   drivers: readonly Driver[]
@@ -62,6 +66,9 @@ export function ConnectionManager(props: ConnectionManagerProps) {
   const [formOpen, setFormOpen] = createSignal(false)
   const [newFileOpen, setNewFileOpen] = createSignal(false)
   const [creatingFile, setCreatingFile] = createSignal(false)
+  const [folders, setFolders] = createSignal<readonly ConnectionFolder[]>([])
+  /** The folder that the folder dialog creates or edits. */
+  const [folderDraft, setFolderDraft] = createSignal<ConnectionFolder | null>(null)
   const [testing, setTesting] = createSignal(false)
   const [selectedDriverId, setSelectedDriverId] = createSignal(defaultDriver?.id ?? "")
   const [activeTab, setActiveTab] = createSignal<ConnectionFormTab>("General")
@@ -80,6 +87,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
   const [sshIdentityFile, setSshIdentityFile] = createSignal("")
   const [colour, setColour] = createSignal<ConnectionColour | undefined>(undefined)
   const [label, setLabel] = createSignal("")
+  const [folderId, setFolderId] = createSignal<string | undefined>(undefined)
   const [readOnly, setReadOnly] = createSignal(false)
   const [confirmWrites, setConfirmWrites] = createSignal(false)
   const [testResult, setTestResult] = createSignal<ConnectionTestResult | null>(null)
@@ -108,6 +116,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
     setSshIdentityFile("")
     setColour(undefined)
     setLabel("")
+    setFolderId(undefined)
     setReadOnly(false)
     setConfirmWrites(false)
     setActiveTab("General")
@@ -134,6 +143,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
     setSshIdentityFile(conn.ssh?.identityFile ?? "")
     setColour(conn.colour ?? undefined)
     setLabel(conn.label ?? "")
+    setFolderId(folderOf(conn))
     setReadOnly(conn.readOnly)
     setConfirmWrites(conn.confirmWrites)
     setActiveTab("General")
@@ -309,6 +319,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
       ...(ssh ? { ssh } : {}),
       ...(colour() ? { colour: colour() } : {}),
       ...(label().trim() ? { label: label().trim() } : {}),
+      ...(folderId() ? { folderId: folderId() } : {}),
       readOnly: readOnly(),
       confirmWrites: confirmWrites(),
     }
@@ -329,6 +340,72 @@ export function ConnectionManager(props: ConnectionManagerProps) {
       await props.store.deleteConnection(id, drv?.secretFields ?? [])
       props.onConnectionsChange(await props.store.load())
       setFormOpen(false)
+    } catch (error) {
+      setErrors([error instanceof Error ? error.message : String(error)])
+    }
+  }
+
+  /** The connection's folder, unless that folder is gone. */
+  const folderOf = (conn: SavedConnection) =>
+    folders().find((folder) => folder.id === conn.folderId)?.id
+  const connectionsIn = (id: string | undefined) =>
+    props.connections.filter((conn) => folderOf(conn) === id)
+
+  void props.store
+    .loadFolders()
+    .then(setFolders)
+    .catch((error) => setErrors([error instanceof Error ? error.message : String(error)]))
+
+  /** Runs a change to the folders, then shows the stored result. */
+  async function changeFolders(change: () => Promise<void>): Promise<boolean> {
+    setErrors([])
+    try {
+      await change()
+      setFolders(await props.store.loadFolders())
+      return true
+    } catch (error) {
+      setErrors([error instanceof Error ? error.message : String(error)])
+      return false
+    }
+  }
+
+  function openNewFolder() {
+    setErrors([])
+    setFolderDraft({ id: crypto.randomUUID(), name: "", closed: false })
+  }
+
+  const draftIsNew = () => !folders().some((folder) => folder.id === folderDraft()?.id)
+
+  async function handleSaveFolder() {
+    const draft = folderDraft()
+    if (!draft) return
+    const folderName = draft.name.trim()
+    if (!folderName) {
+      setErrors(["Enter a name for the folder"])
+      return
+    }
+    if (await changeFolders(() => props.store.saveFolder({ ...draft, name: folderName }))) {
+      setFolderDraft(null)
+    }
+  }
+
+  async function handleDeleteFolder(id: string) {
+    const deleted = await changeFolders(async () => {
+      await props.store.deleteFolder(id)
+      props.onConnectionsChange(await props.store.load())
+    })
+    if (deleted) setFolderDraft(null)
+  }
+
+  /** Moves the dragged connection. Without a folder it goes to the top level. */
+  async function handleDrop(connectionId: unknown, target: string | undefined) {
+    const conn = props.connections.find((c) => c.id === connectionId)
+    if (!conn || folderOf(conn) === target) return
+    const drv = props.drivers.find((d) => d.id === conn.driverId)
+    setErrors([])
+    try {
+      await props.store.saveConnection({ ...conn, folderId: target }, {}, drv?.secretFields ?? [])
+      props.onConnectionsChange(await props.store.load())
     } catch (error) {
       setErrors([error instanceof Error ? error.message : String(error)])
     }
@@ -636,6 +713,20 @@ export function ConnectionManager(props: ConnectionManagerProps) {
                 onChange={setLabel}
               />
             </Field>
+            <Show when={folders().length > 0}>
+              <Field theme={theme} label="Folder">
+                <Select
+                  testId="folder-select"
+                  options={[
+                    { value: "", label: "None" },
+                    ...folders().map((folder) => ({ value: folder.id, label: folder.name })),
+                  ]}
+                  value={folderId() ?? ""}
+                  onChange={(id) => setFolderId(id || undefined)}
+                  theme={soloTheme(theme())}
+                />
+              </Field>
+            </Show>
             <Switch
               testId="readonly-switch"
               checked={readOnly()}
@@ -696,6 +787,239 @@ export function ConnectionManager(props: ConnectionManagerProps) {
     </View>
   )
 
+  const driverName = (conn: SavedConnection) =>
+    props.drivers.find((d) => d.id === conn.driverId)?.displayName ?? conn.driverId
+
+  // Solo gives a drop only to what the pointer reaches, and a background blocks everything
+  // under it, even a transparent one. PASS_DROPS lets drops through to the folder or the list.
+  const connectButton = (conn: SavedConnection) => (
+    <Button
+      testId={`connect-connection-${conn.id}`}
+      tabIndex={0}
+      onClick={() => props.onConnect?.(conn)}
+      style={{
+        ...PASS_DROPS,
+        ...(props.compact ? {} : { flexGrow: 1, width: 0, minWidth: 0 }),
+        height: 42,
+        justifyContent: "flex-start",
+        gap: props.compact ? 7 : 9,
+        paddingLeft: 7,
+        paddingRight: props.compact ? 7 : 6,
+        paddingTop: 0,
+        paddingBottom: 0,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: "transparent",
+        backgroundColor: "transparent",
+        focusVisible: { borderColor: theme().accentText },
+      }}
+    >
+      <View
+        style={{
+          ...PASS_DROPS,
+          width: 4,
+          height: 26,
+          flexShrink: 0,
+          borderRadius: 2,
+          backgroundColor: connectionHex(conn.colour) ?? theme().inputBorder,
+        }}
+      />
+      <DatabaseLogo
+        driverId={conn.driverId}
+        appearance={theme().appearance}
+        size={20}
+        colour={theme().textMuted}
+      />
+      <Show when={!props.compact}>
+        <View
+          style={{
+            flexGrow: 1,
+            width: 0,
+            minWidth: 0,
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+          }}
+        >
+          <Text style={{ ...ONE_LINE, fontSize: 13, lineHeight: 17, color: theme().text }}>
+            {conn.name}
+          </Text>
+          <Text style={{ ...ONE_LINE, fontSize: 11, lineHeight: 14, color: theme().textMuted }}>
+            {`${driverName(conn)}${conn.readOnly ? ", read-only" : ""}`}
+          </Text>
+        </View>
+        <Show when={conn.label}>
+          <LabelChip theme={theme} label={conn.label!} colour={connectionHex(conn.colour)} />
+        </Show>
+      </Show>
+    </Button>
+  )
+
+  const connectionRow = (conn: SavedConnection) => (
+    <View
+      testId={`connection-item-${conn.id}`}
+      draggable
+      dragData={conn.id}
+      style={{
+        ...PASS_DROPS,
+        display: "flex",
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: props.compact ? "center" : "flex-start",
+        height: 42,
+        flexShrink: 0,
+        paddingRight: props.compact ? 0 : 6,
+        borderRadius: 6,
+        backgroundColor: props.activeConnectionId === conn.id ? theme().selectedBg : "transparent",
+        hover: {
+          backgroundColor:
+            props.activeConnectionId === conn.id ? theme().selectedBg : theme().hoverBg,
+        },
+      }}
+    >
+      <Show
+        when={props.compact}
+        fallback={
+          <>
+            {connectButton(conn)}
+            <IconButton
+              theme={theme}
+              testId={`edit-connection-${conn.id}`}
+              passDrops
+              icon="pencil"
+              label="Edit connection"
+              onClick={() => void handleEditConnection(conn)}
+            />
+          </>
+        }
+      >
+        <Tooltip
+          content={conn.label ? `${conn.name} (${conn.label})` : conn.name}
+          side="right"
+          theme={soloTheme(theme())}
+        >
+          {connectButton(conn)}
+        </Tooltip>
+      </Show>
+    </View>
+  )
+
+  const folderButton = (folder: ConnectionFolder) => (
+    <Button
+      testId={`toggle-folder-${folder.id}`}
+      tabIndex={0}
+      onClick={() =>
+        void changeFolders(() => props.store.saveFolder({ ...folder, closed: !folder.closed }))
+      }
+      style={{
+        ...PASS_DROPS,
+        ...(props.compact ? {} : { flexGrow: 1, width: 0, minWidth: 0 }),
+        height: 28,
+        justifyContent: "flex-start",
+        gap: 6,
+        paddingLeft: 5,
+        paddingRight: 6,
+        paddingTop: 0,
+        paddingBottom: 0,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: "transparent",
+        backgroundColor: "transparent",
+        focusVisible: { borderColor: theme().accentText },
+      }}
+    >
+      <Icon
+        name={folder.closed ? "chevronRight" : "chevronDown"}
+        colour={theme().textFaint}
+        size={12}
+      />
+      <Icon name="folder" colour={theme().textMuted} />
+      <Show when={!props.compact}>
+        <Text style={{ ...ONE_LINE, flexGrow: 1, width: 0, fontSize: 13, color: theme().text }}>
+          {folder.name}
+        </Text>
+      </Show>
+    </Button>
+  )
+
+  const folderSection = (folder: ConnectionFolder) => (
+    <View
+      testId={`connection-folder-${folder.id}`}
+      onDrop={(event) => void handleDrop(event.data, folder.id)}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        flexShrink: 0,
+        gap: 1,
+        borderRadius: 6,
+        dragOver: { backgroundColor: theme().hoverBg },
+      }}
+    >
+      <View
+        style={{
+          display: "flex",
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: props.compact ? "center" : "flex-start",
+          height: 28,
+          flexShrink: 0,
+          paddingRight: props.compact ? 0 : 6,
+          borderRadius: 6,
+          hover: { backgroundColor: theme().hoverBg },
+        }}
+      >
+        <Show
+          when={props.compact}
+          fallback={
+            <>
+              {folderButton(folder)}
+              <IconButton
+                theme={theme}
+                testId={`edit-folder-${folder.id}`}
+                passDrops
+                icon="pencil"
+                label="Edit folder"
+                onClick={() => {
+                  setErrors([])
+                  setFolderDraft(folder)
+                }}
+              />
+            </>
+          }
+        >
+          <Tooltip content={folder.name} side="right" theme={soloTheme(theme())}>
+            {folderButton(folder)}
+          </Tooltip>
+        </Show>
+      </View>
+      <Show when={!folder.closed}>
+        <View
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            paddingLeft: props.compact ? 0 : 14,
+          }}
+        >
+          <For
+            each={connectionsIn(folder.id)}
+            fallback={
+              <Show when={!props.compact}>
+                <Text
+                  style={{ fontSize: 12, color: theme().textMuted, paddingLeft: 9, paddingBottom: 6 }}
+                >
+                  Drag connections here
+                </Text>
+              </Show>
+            }
+          >
+            {connectionRow}
+          </For>
+        </View>
+      </Show>
+    </View>
+  )
+
   return (
     <View
       testId="connection-manager"
@@ -706,6 +1030,7 @@ export function ConnectionManager(props: ConnectionManagerProps) {
           }
         },
       } as Record<string, unknown>)}
+      onDrop={(event) => void handleDrop(event.data, undefined)}
       style={{
         display: "flex",
         flexDirection: "column",
@@ -714,134 +1039,57 @@ export function ConnectionManager(props: ConnectionManagerProps) {
         fileDragOver: { backgroundColor: theme().hoverBg },
       }}
     >
-      <SectionHeading theme={theme} title="Connections">
-        <IconButton
-          theme={theme}
-          testId="new-db-file-button"
-          icon="newDatabase"
-          label="New database file"
-          onClick={openNewDatabaseFile}
-        />
-        <IconButton
-          theme={theme}
-          testId="open-db-file-button"
-          icon="folder"
-          label="Open a database file"
-          onClick={() => void handleOpenDatabaseFiles()}
-        />
-        <IconButton
-          theme={theme}
-          testId="new-connection-button"
-          icon="plus"
-          label="New connection"
-          onClick={openNewConnection}
-        />
-      </SectionHeading>
+      <Show when={!props.compact}>
+        <SectionHeading theme={theme} title="Connections">
+          <IconButton
+            theme={theme}
+            testId="new-folder-button"
+            icon="newFolder"
+            label="New folder"
+            onClick={openNewFolder}
+          />
+          <IconButton
+            theme={theme}
+            testId="new-db-file-button"
+            icon="newDatabase"
+            label="New database file"
+            onClick={openNewDatabaseFile}
+          />
+          <IconButton
+            theme={theme}
+            testId="open-db-file-button"
+            icon="file"
+            label="Open a database file"
+            onClick={() => void handleOpenDatabaseFiles()}
+          />
+          <IconButton
+            theme={theme}
+            testId="new-connection-button"
+            icon="plus"
+            label="New connection"
+            onClick={openNewConnection}
+          />
+        </SectionHeading>
+      </Show>
 
-      <For
-        each={props.connections}
-        fallback={
-          <Text
-            style={{
-              fontSize: 12,
-              lineHeight: 17,
-              color: theme().textMuted,
-              paddingLeft: 8,
-              paddingRight: 8,
-              paddingBottom: 6,
-            }}
-          >
-            Saved connections appear here. You can also drop a database file on this list.
-          </Text>
-        }
-      >
-        {(conn) => (
-          <View
-            testId={`connection-item-${conn.id}`}
-            style={{
-              display: "flex",
-              flexDirection: "row",
-              alignItems: "center",
-              height: 42,
-              flexShrink: 0,
-              paddingRight: 6,
-              borderRadius: 6,
-              backgroundColor:
-                props.activeConnectionId === conn.id ? theme().selectedBg : "transparent",
-              hover: {
-                backgroundColor:
-                  props.activeConnectionId === conn.id ? theme().selectedBg : theme().hoverBg,
-              },
-            }}
-          >
-            <Button
-              testId={`connect-connection-${conn.id}`}
-              tabIndex={0}
-              onClick={() => props.onConnect?.(conn)}
-              style={{
-                flexGrow: 1,
-                width: 0,
-                minWidth: 0,
-                height: 42,
-                justifyContent: "flex-start",
-                gap: 9,
-                paddingLeft: 7,
-                paddingRight: 6,
-                paddingTop: 0,
-                paddingBottom: 0,
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: "transparent",
-                backgroundColor: "transparent",
-                focusVisible: { borderColor: theme().accentText },
-              }}
-            >
-              <View
-                style={{
-                  width: 4,
-                  height: 26,
-                  flexShrink: 0,
-                  borderRadius: 2,
-                  backgroundColor: connectionHex(conn.colour) ?? theme().inputBorder,
-                }}
-              />
-              <View
-                style={{
-                  flexGrow: 1,
-                  width: 0,
-                  minWidth: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 1,
-                }}
-              >
-                <Text style={{ ...ONE_LINE, fontSize: 13, lineHeight: 17, color: theme().text }}>
-                  {conn.name}
-                </Text>
-                <Text
-                  style={{ ...ONE_LINE, fontSize: 11, lineHeight: 14, color: theme().textMuted }}
-                >
-                  {`${props.drivers.find((d) => d.id === conn.driverId)?.displayName ?? conn.driverId}${
-                    conn.readOnly ? ", read-only" : ""
-                  }`}
-                </Text>
-              </View>
-              <Show when={conn.label}>
-                <LabelChip theme={theme} label={conn.label!} colour={connectionHex(conn.colour)} />
-              </Show>
-            </Button>
-            <IconButton
-              theme={theme}
-              testId={`edit-connection-${conn.id}`}
-              icon="pencil"
-              label="Edit connection"
-              onClick={() => void handleEditConnection(conn)}
-            />
-          </View>
-        )}
-      </For>
+      <For each={folders()}>{folderSection}</For>
+      <For each={connectionsIn(undefined)}>{connectionRow}</For>
+      <Show when={props.connections.length === 0 && !props.compact}>
+        <Text
+          style={{
+            fontSize: 12,
+            lineHeight: 17,
+            color: theme().textMuted,
+            paddingLeft: 8,
+            paddingRight: 8,
+            paddingBottom: 6,
+          }}
+        >
+          Saved connections appear here. You can also drop a database file on this list.
+        </Text>
+      </Show>
 
-      <Show when={errors().length > 0 && !formOpen() && !newFileOpen()}>
+      <Show when={errors().length > 0 && !formOpen() && !newFileOpen() && !folderDraft()}>
         <Notice theme={theme} testId="connections-error" text={errors().join("; ")} />
       </Show>
 
@@ -886,6 +1134,62 @@ export function ConnectionManager(props: ConnectionManagerProps) {
               </For>
               <View style={{ flexGrow: 1 }} />
               <ActionButton theme={theme} label="Cancel" onClick={() => setNewFileOpen(false)} />
+            </View>
+          </View>
+        </Show>
+      </Dialog>
+
+      <Dialog
+        testId="folder-dialog"
+        open={folderDraft() !== null}
+        onOpenChange={(open) => {
+          if (!open) setFolderDraft(null)
+        }}
+        title={draftIsNew() ? "New folder" : "Edit folder"}
+        theme={soloTheme(theme())}
+        style={{ width: 400, backgroundColor: theme().raisedBg }}
+      >
+        <Show when={folderDraft()}>
+          <View style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            <Field theme={theme} label="Name" required>
+              <TextField
+                theme={theme}
+                testId="folder-name-input"
+                value={folderDraft()?.name ?? ""}
+                placeholder="Work"
+                onChange={(value) =>
+                  setFolderDraft((draft) => (draft ? { ...draft, name: value } : draft))
+                }
+                onSubmit={() => void handleSaveFolder()}
+              />
+            </Field>
+            <Show when={!draftIsNew()}>
+              <Text style={{ fontSize: 12, lineHeight: 17, color: theme().textMuted }}>
+                Deleting the folder keeps its connections in the list.
+              </Text>
+            </Show>
+            <Show when={errors().length > 0}>
+              <Notice theme={theme} testId="folder-error" text={errors().join("; ")} />
+            </Show>
+            <View style={{ display: "flex", flexDirection: "row", gap: 8 }}>
+              <Show when={!draftIsNew()}>
+                <ActionButton
+                  theme={theme}
+                  testId="delete-folder-button"
+                  label="Delete"
+                  kind="danger"
+                  onClick={() => void handleDeleteFolder(folderDraft()!.id)}
+                />
+              </Show>
+              <View style={{ flexGrow: 1 }} />
+              <ActionButton theme={theme} label="Cancel" onClick={() => setFolderDraft(null)} />
+              <ActionButton
+                theme={theme}
+                testId="save-folder-button"
+                label="Save"
+                kind="primary"
+                onClick={() => void handleSaveFolder()}
+              />
             </View>
           </View>
         </Show>

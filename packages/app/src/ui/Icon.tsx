@@ -1,3 +1,15 @@
+import { For, Show } from "solid-js"
+import { View, type SystemAppearance } from "@solo/solid"
+// The SQLite and PostgreSQL logos come from simple-icons (CC0). The Zova logo is
+// traced from Zova's own, with one file per colour.
+// @ts-expect-error Vite `?raw` virtual module
+import postgresLogo from "../../../../assets/databases/postgresql.svg?raw"
+// @ts-expect-error Vite `?raw` virtual module
+import sqliteLogo from "../../../../assets/databases/sqlite.svg?raw"
+// @ts-expect-error Vite `?raw` virtual module
+import zovaOlive from "../../../../assets/databases/zova-olive.svg?raw"
+// @ts-expect-error Vite `?raw` virtual module
+import zovaTeal from "../../../../assets/databases/zova-teal.svg?raw"
 // @ts-expect-error Vite `?raw` virtual module
 import smallMark from "../../../../assets/files-small/rowhound-small-mark.svg?raw"
 // @ts-expect-error Vite `?raw` virtual module
@@ -17,6 +29,8 @@ const PATHS = {
   newDatabase:
     "M2.5 4c0-1 2-1.8 4.5-1.8s4.5.8 4.5 1.8-2 1.8-4.5 1.8S2.5 5 2.5 4zM2.5 4v7.5c0 1 1.9 1.8 4.3 1.8M11.5 4v3.5M12 9.5v5M9.5 12h5",
   folder: "M2 12.5v-9h4l1.5 2H14v7z",
+  newFolder: "M8 12.5H2v-9h4l1.5 2H14v2.5M12 9.5v5M9.5 12h5",
+  file: "M4 2h5l3.5 3.5V14H4zM9 2v3.5h3.5",
   pencil: "M3 13l.7-3L10.5 3.2l2.3 2.3L6 12.3zM9 4.7L11.3 7",
   refresh: "M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.7h-2.7",
   chevronRight: "M6 4l4 4-4 4",
@@ -71,5 +85,55 @@ export function LogoMark(props: { size: number; colour: string }) {
       src={props.size <= 32 ? SMALL_MARK : LARGE_MARK}
       style={{ width: props.size, height: props.size, flexShrink: 0, color: props.colour }}
     />
+  )
+}
+
+type LogoLayer = { src: string } & Record<SystemAppearance, string>
+
+/** Each database's logo, by driver id, as shapes painted over each other. */
+const DATABASE_LOGOS: Record<string, readonly LogoLayer[]> = {
+  sqlite: [{ src: dataUrl(sqliteLogo), light: "#0f6fa8", dark: "#4aa8e0" }],
+  postgres: [{ src: dataUrl(postgresLogo), light: "#336791", dark: "#7ba6dc" }],
+  zova: [
+    { src: dataUrl(zovaOlive), light: "#7d8f52", dark: "#b9c98f" },
+    { src: dataUrl(zovaTeal), light: "#3f8270", dark: "#79b8a0" },
+  ],
+}
+
+/** A database's logo, or a plain database icon for a driver without one. */
+export function DatabaseLogo(props: {
+  driverId: string
+  appearance: SystemAppearance
+  size: number
+  /** The colour of the plain icon. */
+  colour: string
+}) {
+  return (
+    <View
+      testId={`database-logo-${props.driverId}`}
+      style={{ width: props.size, height: props.size, flexShrink: 0, position: "relative" }}
+    >
+      <Show
+        when={DATABASE_LOGOS[props.driverId]}
+        fallback={<Icon name="schema" colour={props.colour} size={props.size} />}
+      >
+        <For each={DATABASE_LOGOS[props.driverId]}>
+          {(layer) => (
+            <svg
+              src={layer.src}
+              style={{
+                pointerEvents: "none",
+                position: "absolute",
+                top: 0,
+                left: 0,
+                width: props.size,
+                height: props.size,
+                color: layer[props.appearance],
+              }}
+            />
+          )}
+        </For>
+      </Show>
+    </View>
   )
 }

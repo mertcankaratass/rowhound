@@ -12,6 +12,9 @@ export const ONE_LINE: StyleDesc = {
   overflow: "hidden",
 }
 
+/** For an element with a background inside a drop target, which it would otherwise cover. */
+export const PASS_DROPS: StyleDesc = { pointerEvents: "none" }
+
 export interface ActionButtonProps {
   theme: Theme
   label: string
@@ -87,6 +90,8 @@ export function IconButton(props: {
   label: string
   onClick: () => void
   size?: number
+  /** Lets a drop on the button reach the drop target around it. */
+  passDrops?: boolean
   testId?: string
 }) {
   return (
@@ -96,6 +101,7 @@ export function IconButton(props: {
         tabIndex={0}
         onClick={() => props.onClick()}
         style={{
+          ...(props.passDrops ? PASS_DROPS : {}),
           width: props.size ?? 24,
           height: props.size ?? 24,
           flexShrink: 0,
@@ -123,6 +129,7 @@ export function LabelChip(props: { theme: Theme; label: string; colour: string |
   return (
     <View
       style={{
+        ...PASS_DROPS,
         flexShrink: 0,
         paddingLeft: 5,
         paddingRight: 5,
@@ -207,6 +214,8 @@ export function TextField(props: {
   theme: Theme
   value: string
   onChange: (value: string) => void
+  /** Runs when Enter is pressed. */
+  onSubmit?: () => void
   placeholder?: string
   testId?: string
 }) {
@@ -216,6 +225,7 @@ export function TextField(props: {
       value={props.value}
       placeholder={props.placeholder}
       onChange={(event) => props.onChange(event.value ?? "")}
+      onSubmit={() => props.onSubmit?.()}
       theme={soloTheme(props.theme())}
       style={{
         height: 30,

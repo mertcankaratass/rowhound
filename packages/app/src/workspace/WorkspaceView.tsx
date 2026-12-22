@@ -424,7 +424,8 @@ export function StatusLine(props: PaneProps) {
       if (transactionState === "open") parts.push("transaction open")
       if (transactionState === "failed") parts.push("transaction failed, roll it back")
     }
-    const notice = workspace.notice()
+    // The closed sidebar hides the schema pane, which also shows this error.
+    const notice = workspace.notice() ?? workspace.connectError()
     if (notice) parts.push(notice)
     return parts.join(" · ") || "Ready"
   }

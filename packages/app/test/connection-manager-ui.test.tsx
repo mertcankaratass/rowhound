@@ -7,7 +7,7 @@ import {
   ConnectionManager,
   type ConnectionManagerActions,
 } from "../src/connections/ConnectionManager"
-import type { ConnectionStore, SavedConnection } from "../src/connections/store"
+import type { ConnectionFolder, ConnectionStore, SavedConnection } from "../src/connections/store"
 import { AppShell } from "../src/shell/AppShell"
 import { getShellTheme } from "../src/shell/theme"
 
@@ -46,7 +46,10 @@ const mockPgDriver: Driver = {
   },
 }
 
-function createFakeStore(initial: SavedConnection[]): ConnectionStore {
+function createFakeStore(
+  initial: SavedConnection[],
+  folders: ConnectionFolder[] = [],
+): ConnectionStore {
   let list = [...initial]
   return {
     filePath: "/tmp/connections.json",
@@ -61,6 +64,11 @@ function createFakeStore(initial: SavedConnection[]): ConnectionStore {
     async loadSecrets() {
       return {}
     },
+    async loadFolders() {
+      return [...folders]
+    },
+    async saveFolder() {},
+    async deleteFolder() {},
     async deleteConnection(id) {
       list = list.filter((c) => c.id !== id)
     },
@@ -87,8 +95,9 @@ describe("ConnectionManager UI (#19)", () => {
       <AppShell
         appearance={appearance}
         platform="linux"
-        connections={
+        connections={(compact) => (
           <ConnectionManager
+            compact={compact()}
             theme={() => getShellTheme(appearance())}
             onReady={(ready) => {
               actions = ready
@@ -98,7 +107,7 @@ describe("ConnectionManager UI (#19)", () => {
             connections={connections()}
             onConnectionsChange={setConnections}
           />
-        }
+        )}
       />
     ))
 
@@ -138,6 +147,57 @@ describe("ConnectionManager UI (#19)", () => {
       expect(findByTestId(root.renderer, "test-connection-button")).toBeDefined()
       expect(findByTestId(root.renderer, "save-connection-button")).toBeDefined()
       expect(findByTestId(root.renderer, "delete-connection-button")).toBeUndefined()
+    } finally {
+      root.unmount()
+    }
+  })
+
+  test("groups connections in folders and shows only logos when compact", async () => {
+    const connection = (id: string, folderId?: string): SavedConnection => ({
+      id,
+      name: `Database ${id}`,
+      driverId: "sqlite",
+      config: {},
+      ...(folderId ? { folderId } : {}),
+      readOnly: false,
+      confirmWrites: false,
+    })
+    const connections = [
+      connection("loose"),
+      connection("open", "f1"),
+      connection("hidden", "f2"),
+      connection("orphan", "gone"),
+    ]
+    const [compact, setCompact] = createSignal(false)
+    const root = mountApp(() => (
+      <ConnectionManager
+        theme={() => getShellTheme("dark")}
+        compact={compact()}
+        drivers={[mockSqliteDriver]}
+        store={createFakeStore(connections, [
+          { id: "f1", name: "Work", closed: false },
+          { id: "f2", name: "Archive", closed: true },
+        ])}
+        connections={connections}
+        onConnectionsChange={() => {}}
+      />
+    ))
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const work = findByTestId(root.renderer, "connection-folder-f1")
+      expect(subtreeText(root.renderer, work!)).toContain("Work")
+      expect(subtreeText(root.renderer, work!)).toContain("Database open")
+      expect(work?.events.has("drop")).toBe(true)
+      expect(findByTestId(root.renderer, "connection-folder-f2")).toBeDefined()
+      expect(findByTestId(root.renderer, "connect-connection-hidden")).toBeUndefined()
+      // A connection whose folder is missing stays reachable.
+      expect(findByTestId(root.renderer, "connect-connection-orphan")).toBeDefined()
+
+      setCompact(true)
+      const row = findByTestId(root.renderer, "connect-connection-open")
+      expect(row).toBeDefined()
+      expect(subtreeText(root.renderer, row!)).toBe("")
+      expect(findByTestId(root.renderer, "database-logo-sqlite")).toBeDefined()
     } finally {
       root.unmount()
     }

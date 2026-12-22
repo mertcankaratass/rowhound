@@ -108,9 +108,10 @@ function RowhoundApp() {
           return Boolean(view && !view.running && view.session.transactionState !== "idle")
         },
       }}
-      connections={
+      connections={(compact) => (
         <ConnectionManager
           theme={theme}
+          compact={compact()}
           activeConnectionId={workspace.activeTab()?.connection.saved.id}
           drivers={DRIVERS}
           store={store}
@@ -122,7 +123,7 @@ function RowhoundApp() {
             connectionActions = actions
           }}
         />
-      }
+      )}
       schema={<SchemaPane workspace={workspace} theme={theme} />}
       header={<WorkspaceHeader workspace={workspace} theme={theme} />}
       headerColour={headerColour}

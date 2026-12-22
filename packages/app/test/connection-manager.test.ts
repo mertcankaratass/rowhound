@@ -167,6 +167,41 @@ describe("Connection manager (#19)", () => {
     expect(entries.size).toBe(0)
   })
 
+  test("keeps folders beside the connections and moves connections out of a deleted folder", async () => {
+    const dir = makeTempDir()
+    const store = createConnectionStore({ configDir: dir, vault: createMemoryVault().vault })
+    expect(await store.loadFolders()).toEqual([])
+
+    await store.saveFolder({ id: "work", name: "Work", closed: false })
+    await store.saveFolder({ id: "home", name: "Home", closed: false })
+    const conn: SavedConnection = {
+      id: "c1",
+      name: "Shop",
+      driverId: "sqlite",
+      config: { path: "/tmp/shop.sqlite" },
+      folderId: "work",
+      readOnly: false,
+      confirmWrites: false,
+    }
+    await store.saveConnection(conn)
+    expect((await store.load())[0]?.folderId).toBe("work")
+
+    await store.saveFolder({ id: "work", name: "Clients", closed: true })
+    expect(await store.loadFolders()).toEqual([
+      { id: "work", name: "Clients", closed: true },
+      { id: "home", name: "Home", closed: false },
+    ])
+
+    await store.deleteFolder("work")
+    expect(await store.loadFolders()).toEqual([{ id: "home", name: "Home", closed: false }])
+    const [left] = await store.load()
+    expect(left?.id).toBe("c1")
+    expect(left?.folderId).toBeUndefined()
+
+    await store.deleteConnection("c1")
+    expect(await store.loadFolders()).toHaveLength(1)
+  })
+
   test("migrates older connections.json on start after writing a backup copy", async () => {
     const dir = makeTempDir()
     const { vault } = createMemoryVault()

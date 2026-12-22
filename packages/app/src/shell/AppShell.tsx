@@ -5,6 +5,7 @@ import {
   Popover,
   registerApplicationCommand,
   Text,
+  Tooltip,
   View,
   type ApplicationCommand,
   type SoloSolidNode,
@@ -30,7 +31,8 @@ export interface AppShellProps {
   platform?: string
   handlers?: ShellCommandHandlers
   availability?: ShellCommandAvailability
-  connections?: SoloSolidNode
+  /** The list of connections. `compact` is true while the sidebar is closed to a narrow strip. */
+  connections?: (compact: Accessor<boolean>) => SoloSolidNode
   schema?: SoloSolidNode
   /** The strip above the editor, which is also the window's title bar on macOS. */
   header?: SoloSolidNode
@@ -47,6 +49,9 @@ export interface AppShellProps {
 const HEADER_HEIGHT = 46
 /** Room for the macOS window buttons, which sit inside the app's own title bar. */
 const TRAFFIC_LIGHTS_WIDTH = 82
+const TRAFFIC_LIGHTS_HEIGHT = 38
+/** The closed sidebar's width where no window buttons need room. */
+const CLOSED_SIDEBAR_WIDTH = 60
 
 function isCommandEnabled(command: ApplicationCommand): boolean {
   if (typeof command.enabled === "function") return command.enabled()
@@ -170,6 +175,7 @@ export function AppShell(props: AppShellProps) {
   const theme = () => getShellTheme(appearance())
 
   const [sidebarOpen, setSidebarOpen] = createSignal(true)
+  const compact = () => !sidebarOpen()
   const [resultsOpen, setResultsOpen] = createSignal(true)
   const [sidebarWidth, setSidebarWidth] = createSignal(264)
   /** The editor's part of the height it shares with the results. */
@@ -177,13 +183,15 @@ export function AppShell(props: AppShellProps) {
   let panes = { top: 0, height: 0 }
   const ownsTitlebar = platform === "darwin"
 
+  const toggleSidebar = () => {
+    setSidebarOpen((v) => !v)
+    props.handlers?.onToggleSidebar?.()
+  }
+
   const commands = createAppCommands(
     {
       ...props.handlers,
-      onToggleSidebar: () => {
-        setSidebarOpen((v) => !v)
-        props.handlers?.onToggleSidebar?.()
-      },
+      onToggleSidebar: toggleSidebar,
       onToggleResults: () => {
         setResultsOpen((v) => !v)
         props.handlers?.onToggleResults?.()
@@ -222,49 +230,91 @@ export function AppShell(props: AppShellProps) {
           minHeight: 0,
         }}
       >
-        <Show when={sidebarOpen()}>
+        <View
+          testId="sidebar-pane"
+          style={{
+            width: sidebarOpen()
+              ? sidebarWidth()
+              : ownsTitlebar
+                ? TRAFFIC_LIGHTS_WIDTH
+                : CLOSED_SIDEBAR_WIDTH,
+            flexShrink: 0,
+            display: "flex",
+            flexDirection: "column",
+            backgroundColor: theme().sidebarBg,
+            borderRightWidth: sidebarOpen() ? 0 : 1,
+            borderColor: theme().border,
+          }}
+        >
+          <Show when={ownsTitlebar}>
+            <View windowDragRegion style={{ height: TRAFFIC_LIGHTS_HEIGHT, flexShrink: 0 }} />
+          </Show>
           <View
-            testId="sidebar-pane"
             style={{
-              width: sidebarWidth(),
-              flexShrink: 0,
               display: "flex",
-              flexDirection: "column",
-              backgroundColor: theme().sidebarBg,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: sidebarOpen() ? "flex-start" : "center",
+              height: HEADER_HEIGHT,
+              flexShrink: 0,
+              paddingLeft: sidebarOpen() ? 9 : 0,
             }}
           >
-            <View
-              windowDragRegion
-              style={{
-                display: "flex",
-                flexDirection: "row",
-                alignItems: "center",
-                height: HEADER_HEIGHT,
-                flexShrink: 0,
-                gap: 8,
-                paddingLeft: ownsTitlebar ? TRAFFIC_LIGHTS_WIDTH : 14,
-              }}
+            <Tooltip
+              content={`${sidebarOpen() ? "Close" : "Open"} the sidebar (${formatShortcut("cmd-b", platform)})`}
+              side="bottom"
+              theme={soloTheme(theme())}
             >
-              <LogoMark size={26} colour={theme().text} />
-              <Text style={{ fontSize: 14, fontWeight: 700, color: theme().text }}>Rowhound</Text>
-            </View>
+              <Button
+                testId="sidebar-toggle"
+                tabIndex={0}
+                onClick={toggleSidebar}
+                style={{
+                  height: 36,
+                  gap: 8,
+                  paddingLeft: 6,
+                  paddingRight: sidebarOpen() ? 10 : 6,
+                  paddingTop: 0,
+                  paddingBottom: 0,
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: "transparent",
+                  backgroundColor: "transparent",
+                  hover: { backgroundColor: theme().hoverBg },
+                  focusVisible: { borderColor: theme().accentText },
+                }}
+              >
+                <LogoMark size={26} colour={theme().text} />
+                <Show when={sidebarOpen()}>
+                  <Text style={{ fontSize: 14, fontWeight: 700, color: theme().text }}>
+                    Rowhound
+                  </Text>
+                </Show>
+              </Button>
+            </Tooltip>
+            <Show when={sidebarOpen()}>
+              <View windowDragRegion style={{ flexGrow: 1, height: "100%" }} />
+            </Show>
+          </View>
 
-            <View
-              testId="connections-section"
-              style={{
-                maxHeight: 320,
-                flexShrink: 0,
-                overflowY: "scroll",
-                padding: 8,
-                display: "flex",
-                flexDirection: "column",
-              }}
-            >
-              {props.connections ?? (
-                <Text style={{ fontSize: 12, color: theme().textMuted }}>No connections yet</Text>
-              )}
-            </View>
+          <View
+            testId="connections-section"
+            style={{
+              ...(sidebarOpen()
+                ? { maxHeight: 320, flexShrink: 0 }
+                : { flexGrow: 1, height: 0, minHeight: 0 }),
+              overflowY: "scroll",
+              padding: 8,
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            {props.connections?.(compact) ?? (
+              <Text style={{ fontSize: 12, color: theme().textMuted }}>No connections yet</Text>
+            )}
+          </View>
 
+          <Show when={sidebarOpen()}>
             <View
               style={{
                 height: 1,
@@ -293,7 +343,9 @@ export function AppShell(props: AppShellProps) {
                 </Text>
               )}
             </View>
-          </View>
+          </Show>
+        </View>
+        <Show when={sidebarOpen()}>
           <Splitter
             testId="sidebar-splitter"
             theme={theme}
@@ -320,7 +372,7 @@ export function AppShell(props: AppShellProps) {
               alignItems: "center",
               height: HEADER_HEIGHT,
               flexShrink: 0,
-              paddingLeft: ownsTitlebar && !sidebarOpen() ? TRAFFIC_LIGHTS_WIDTH : 14,
+              paddingLeft: 14,
               paddingRight: 10,
               backgroundColor: props.headerColour?.() ?? theme().bg,
             }}

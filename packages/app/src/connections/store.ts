@@ -20,12 +20,22 @@ export interface SavedConnection {
   ssh?: SavedSshConfig
   colour?: ConnectionColour | null
   label?: string
+  /** The folder that shows the connection; none, or one that is gone, means the top level. */
+  folderId?: string
   readOnly: boolean
   confirmWrites: boolean
 }
 
+export interface ConnectionFolder {
+  id: string
+  name: string
+  closed: boolean
+}
+
 export interface ConnectionsFile {
   version: number
+  /** Missing in files from before folders existed. */
+  folders?: ConnectionFolder[]
   connections: SavedConnection[]
 }
 
@@ -52,6 +62,11 @@ export interface ConnectionStore {
   ): Promise<void>
   loadSecrets(id: string, secretFields: readonly string[]): Promise<Record<string, string>>
   deleteConnection(id: string, secretFields?: readonly string[]): Promise<void>
+  loadFolders(): Promise<ConnectionFolder[]>
+  /** Adds the folder, or replaces the one with its id. */
+  saveFolder(folder: ConnectionFolder): Promise<void>
+  /** Deletes the folder. Its connections move to the top level. */
+  deleteFolder(id: string): Promise<void>
 }
 
 /**
@@ -118,6 +133,7 @@ function normalizeConnection(raw: Record<string, unknown>): SavedConnection {
     ...(ssh ? { ssh } : {}),
     ...(colour ? { colour } : {}),
     ...(label ? { label } : {}),
+    ...(typeof raw.folderId === "string" && raw.folderId ? { folderId: raw.folderId } : {}),
     readOnly: Boolean(raw.readOnly),
     confirmWrites: Boolean(raw.confirmWrites),
   }
@@ -129,13 +145,20 @@ function backupPathForVersion(configDir: string, oldVersion: number): string {
   return join(configDir, `connections.v${oldVersion}.${Date.now()}.backup.json`)
 }
 
-function migrateConnectionsFile(raw: Record<string, unknown>): ConnectionsFile {
-  const items = Array.isArray(raw.connections) ? raw.connections : []
+type ConnectionsFileContents = Required<Omit<ConnectionsFile, "version">>
+
+function normalizeConnectionsFile(raw: Record<string, unknown>): ConnectionsFileContents {
+  const objects = (value: unknown) =>
+    (Array.isArray(value) ? value : []).filter(
+      (entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"),
+    )
   return {
-    version: CONNECTIONS_SCHEMA_VERSION,
-    connections: items
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map(normalizeConnection),
+    folders: objects(raw.folders).flatMap(({ id, name, closed }) =>
+      typeof id === "string" && id
+        ? [{ id, name: typeof name === "string" ? name : "Untitled folder", closed: Boolean(closed) }]
+        : [],
+    ),
+    connections: objects(raw.connections).map(normalizeConnection),
   }
 }
 
@@ -152,10 +175,11 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
     }
   }
 
-  function writeFileAtomic(connections: SavedConnection[]): void {
+  function writeFileAtomic({ folders, connections }: ConnectionsFileContents): void {
     ensureConfigDir()
     const payload: ConnectionsFile = {
       version: CONNECTIONS_SCHEMA_VERSION,
+      ...(folders.length > 0 ? { folders } : {}),
       connections,
     }
     const tmpPath = join(configDir, `.connections.${crypto.randomUUID()}.tmp`)
@@ -163,9 +187,9 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
     renameSync(tmpPath, filePath)
   }
 
-  async function load(): Promise<SavedConnection[]> {
+  function readFile(): ConnectionsFileContents {
     if (!existsSync(filePath)) {
-      return []
+      return { folders: [], connections: [] }
     }
     const text = readFileSync(filePath, "utf8")
     const parsed = JSON.parse(text) as Record<string, unknown>
@@ -177,18 +201,39 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
       )
     }
 
+    const contents = normalizeConnectionsFile(parsed)
     if (fileVersion < CONNECTIONS_SCHEMA_VERSION) {
       const backupPath = backupPathForVersion(configDir, fileVersion)
       copyFileSync(filePath, backupPath)
-      const migrated = migrateConnectionsFile(parsed)
-      writeFileAtomic(migrated.connections)
-      return migrated.connections
+      writeFileAtomic(contents)
     }
+    return contents
+  }
 
-    const items = Array.isArray(parsed.connections) ? parsed.connections : []
-    return items
-      .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === "object"))
-      .map(normalizeConnection)
+  async function load(): Promise<SavedConnection[]> {
+    return readFile().connections
+  }
+
+  async function loadFolders(): Promise<ConnectionFolder[]> {
+    return readFile().folders
+  }
+
+  async function saveFolder(folder: ConnectionFolder): Promise<void> {
+    const file = readFile()
+    const index = file.folders.findIndex((f) => f.id === folder.id)
+    if (index === -1) file.folders.push(folder)
+    else file.folders[index] = folder
+    writeFileAtomic(file)
+  }
+
+  async function deleteFolder(id: string): Promise<void> {
+    const file = readFile()
+    writeFileAtomic({
+      folders: file.folders.filter((f) => f.id !== id),
+      connections: file.connections.map((c) =>
+        c.folderId === id ? { ...c, folderId: undefined } : c,
+      ),
+    })
   }
 
   async function saveConnection(
@@ -215,14 +260,14 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
       colour: resolveConnectionColour(connection.colour ?? null),
     }
 
-    const existing = await load()
-    const index = existing.findIndex((c) => c.id === sanitized.id)
+    const file = readFile()
+    const index = file.connections.findIndex((c) => c.id === sanitized.id)
     if (index === -1) {
-      existing.push(sanitized)
+      file.connections.push(sanitized)
     } else {
-      existing[index] = sanitized
+      file.connections[index] = sanitized
     }
-    writeFileAtomic(existing)
+    writeFileAtomic(file)
 
     for (const [field, value] of Object.entries(secrets)) {
       const url = secretUrl(sanitized.id, field)
@@ -252,9 +297,8 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
     id: string,
     secretFields: readonly string[] = [],
   ): Promise<void> {
-    const existing = await load()
-    const next = existing.filter((c) => c.id !== id)
-    writeFileAtomic(next)
+    const file = readFile()
+    writeFileAtomic({ ...file, connections: file.connections.filter((c) => c.id !== id) })
 
     const fieldsToDelete = new Set<string>([...secretFields, ...SSH_SECRET_FIELDS])
     for (const field of fieldsToDelete) {
@@ -268,5 +312,8 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}): Con
     saveConnection,
     loadSecrets,
     deleteConnection,
+    loadFolders,
+    saveFolder,
+    deleteFolder,
   }
 }

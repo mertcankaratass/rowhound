@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest"
 import { createSignal } from "solid-js"
-import type { SystemAppearance } from "@solo/solid"
+import { Text, type ApplicationCommand, type SystemAppearance } from "@solo/solid"
 import { findByTestId, mountApp, subtreeText } from "./test-renderer"
 import { AppShell } from "../src/shell/AppShell"
 import {
@@ -11,6 +11,22 @@ import {
   type ShellCommandHandlers,
 } from "../src/shell/commands"
 import { DARK_THEME, getShellTheme, LIGHT_THEME } from "../src/shell/theme"
+
+/** The commands registered last: the mock renderer cannot run them itself. */
+const commands = vi.hoisted(() => new Map<string, ApplicationCommand>())
+
+vi.mock("@solo/solid", async (original) => {
+  const solo = await original<typeof import("@solo/solid")>()
+  return {
+    ...solo,
+    registerApplicationCommand: (command: ApplicationCommand) => {
+      commands.set(command.id, command)
+      return solo.registerApplicationCommand(command)
+    },
+  }
+})
+
+const toggleSidebar = () => commands.get("view.toggleSidebar")!.run()
 
 describe("App shell (#18)", () => {
   test("selects distinct light and dark themes from appearance", () => {
@@ -45,6 +61,34 @@ describe("App shell (#18)", () => {
       expect(findByTestId(root.renderer, "editor-pane")).toBeDefined()
       expect(findByTestId(root.renderer, "results-pane")).toBeDefined()
       expect(findByTestId(root.renderer, "in-window-menu-bar")).toBeUndefined()
+    } finally {
+      root.unmount()
+    }
+  })
+
+  test("keeps the logo and the connections when the sidebar is closed", () => {
+    const [appearance] = createSignal<SystemAppearance>("dark")
+    const root = mountApp(() => (
+      <AppShell
+        appearance={appearance}
+        platform="darwin"
+        connections={(compact) => <Text>{compact() ? "logos" : "names"}</Text>}
+      />
+    ))
+    const connections = () =>
+      subtreeText(root.renderer, findByTestId(root.renderer, "connections-section")!)
+    try {
+      expect(connections()).toBe("names")
+      const width = findByTestId(root.renderer, "sidebar-pane")?.style.width as number
+
+      toggleSidebar()
+      expect(findByTestId(root.renderer, "sidebar-toggle")).toBeDefined()
+      expect(connections()).toBe("logos")
+      expect(findByTestId(root.renderer, "schema-section")).toBeUndefined()
+      expect(findByTestId(root.renderer, "sidebar-pane")?.style.width).toBeLessThan(width)
+
+      toggleSidebar()
+      expect(connections()).toBe("names")
     } finally {
       root.unmount()
     }
