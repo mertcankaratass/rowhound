@@ -70,6 +70,13 @@ function stripLeadingSqlComments(sql: string): string {
   return rest
 }
 
+/**
+ * zova-js 1.6.0 does not report transaction state, so the driver infers it from
+ * the SQL text. Known limitation: the reported state can be wrong when:
+ * - `SAVEPOINT` is used outside a transaction (it starts one);
+ * - `RELEASE` is used on the outermost savepoint (it commits);
+ * - an error rolls the transaction back automatically.
+ */
 function updateTransactionState(current: boolean, sql: string): boolean {
   const head = stripLeadingSqlComments(sql)
   if (/^BEGIN\b/i.test(head)) {
@@ -452,7 +459,7 @@ export const zovaDriver: Driver = {
     },
     {
       name: "readOnly",
-      label: "Read-only",
+      label: "Open file read-only (default)",
       kind: "boolean",
       defaultValue: "true",
     },
