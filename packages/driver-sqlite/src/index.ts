@@ -19,6 +19,7 @@ import {
 } from "@rowhound/driver-api"
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000
+const CLOSED_BY_NEXT_QUERY = "Result closed because another query started on this session"
 
 function quoteSqliteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
@@ -60,7 +61,7 @@ function getDeclaredTypes(stmt: Statement): string[] {
 
 function createSqliteQueryHandle(
   db: Database,
-  activeStatements: Set<Statement>,
+  onStart: (close: () => void) => void,
   sql: string,
   params?: unknown[],
 ): QueryHandle {
@@ -73,11 +74,11 @@ function createSqliteQueryHandle(
   let positionalRows: unknown[][] | null = null
   let positionalOffset = 0
   let exhausted = false
+  let closed = false
   let initError: DriverError | null = null
 
   const cleanupPrepared = () => {
     if (prepared) {
-      activeStatements.delete(prepared)
       try {
         prepared.finalize()
       } catch {
@@ -87,16 +88,23 @@ function createSqliteQueryHandle(
     }
   }
 
+  const closeIfUnfinished = () => {
+    if (!prepared) return
+    closed = true
+    iterator = null
+    cleanupPrepared()
+  }
+
   const ensureInitialized = () => {
     if (initialized) {
       if (initError) throw initError
       return
     }
     initialized = true
+    onStart(closeIfUnfinished)
     try {
-      // Use prepare() instead of query() so concurrent handles with identical SQL don't share a cursor
+      // Use prepare() instead of query() so handles with identical SQL don't share a statement
       prepared = db.prepare(sql)
-      activeStatements.add(prepared)
       const names = prepared.columnNames
       if (names.length === 0) {
         const result = prepared.run(...bindings)
@@ -133,6 +141,9 @@ function createSqliteQueryHandle(
     },
     async fetch(maxRows: number): Promise<Row[] | null> {
       ensureInitialized()
+      if (closed) {
+        throw createDriverError("cancelled", CLOSED_BY_NEXT_QUERY)
+      }
       if (exhausted) {
         return null
       }
@@ -367,26 +378,24 @@ export const sqliteDriver: Driver = {
       throw mapSqliteError(error)
     }
 
-    const activeStatements = new Set<Statement>()
+    // An unfinished result locks the database, so a session keeps one at most.
+    let closeUnfinished: (() => void) | null = null
+    const onStart = (close: () => void) => {
+      closeUnfinished?.()
+      closeUnfinished = close
+    }
     const introspect = createSqliteIntrospector(db)
 
     return {
       introspect,
       execute(sql: string, params?: unknown[]): QueryHandle {
-        return createSqliteQueryHandle(db, activeStatements, sql, params)
+        return createSqliteQueryHandle(db, onStart, sql, params)
       },
       async transaction(): Promise<TransactionState> {
         return db.inTransaction ? "open" : "idle"
       },
       async close(): Promise<void> {
-        for (const stmt of activeStatements) {
-          try {
-            stmt.finalize()
-          } catch {
-            // ignore cleanup error
-          }
-        }
-        activeStatements.clear()
+        closeUnfinished?.()
         db.close()
       },
     }

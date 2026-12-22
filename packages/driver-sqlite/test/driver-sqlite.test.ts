@@ -195,6 +195,28 @@ describe("sqliteDriver", () => {
     await s2.close()
   })
 
+  test("starting a query closes the session's unfinished result, which releases its lock", async () => {
+    const dbPath = makeTempDbPath()
+    const session = await sqliteDriver.connect({ path: dbPath }, {}, { readOnly: false })
+    await session.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)").rowsAffected()
+    await session.execute("INSERT INTO t VALUES (1), (2), (3)").rowsAffected()
+
+    const unfinished = session.execute("SELECT id FROM t")
+    expect((await unfinished.fetch(1))?.length).toBe(1)
+    await session.execute("DROP TABLE t").rowsAffected()
+
+    await expect(unfinished.fetch(1)).rejects.toMatchObject({ kind: "cancelled" })
+    expect(await unfinished.columns()).toEqual([{ name: "id", type: "INTEGER" }])
+
+    // A result read to its end stays ended.
+    const finished = session.execute("SELECT 1 AS one")
+    expect((await finished.fetch(10))?.length).toBe(1)
+    await session.execute("SELECT 2 AS two").fetch(10)
+    expect(await finished.fetch(10)).toBeNull()
+
+    await session.close()
+  })
+
   test("runs end-to-end through DriverConnection in a real Bun Worker", async () => {
     const dbPath = makeTempDbPath()
     const workerUrl = new URL("../src/worker.ts", import.meta.url).href
@@ -210,12 +232,12 @@ describe("sqliteDriver", () => {
     const ins = await session.execute("INSERT INTO notes (body) VALUES (?), (?)", ["one", "two"])
     expect(await ins.rowsAffected()).toBe(2)
 
-    // Two concurrent handles on the exact same SQL do not clobber each other's cursor
+    // Starting the same SQL again gives a new cursor and closes the unfinished one
     const selA = await session.execute("SELECT id, body FROM notes ORDER BY id")
     const selB = await session.execute("SELECT id, body FROM notes ORDER BY id")
     expect(await selA.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
     expect(await selB.fetch(1)).toEqual([[{ kind: "integer", value: 1 }, { kind: "text", value: "one" }]])
-    expect(await selA.fetch(10)).toEqual([[{ kind: "integer", value: 2 }, { kind: "text", value: "two" }]])
+    await expect(selA.fetch(10)).rejects.toMatchObject({ kind: "cancelled" })
     expect(await selB.fetch(10)).toEqual([[{ kind: "integer", value: 2 }, { kind: "text", value: "two" }]])
 
     const meta = await connection.metadata()

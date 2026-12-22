@@ -20,6 +20,7 @@ import {
 import { loadZovaNative, type NativeStatement, type ZovaNativeDatabase } from "./native.ts"
 
 const DEFAULT_BUSY_TIMEOUT_MS = 5000
+const CLOSED_BY_NEXT_QUERY = "Result closed because another query started on this session"
 
 function quoteSqliteIdentifier(name: string): string {
   return `"${name.replaceAll('"', '""')}"`
@@ -197,7 +198,7 @@ function isWriteStatement(sql: string): boolean {
 
 function createZovaQueryHandle(
   db: ZovaNativeDatabase,
-  activeStatements: Set<NativeStatement>,
+  onStart: (close: () => void) => void,
   onStatementSucceeded: (sql: string) => void,
   sql: string,
   params?: unknown[],
@@ -208,12 +209,12 @@ function createZovaQueryHandle(
   let cols: Column[] = []
   let affected: number | null = null
   let exhausted = false
+  let closed = false
   let initError: DriverError | null = null
   let totalChangesBefore = 0n
 
   const cleanupStatement = () => {
     if (stmt) {
-      activeStatements.delete(stmt)
       try {
         if (!stmt.closed) {
           stmt.close()
@@ -225,15 +226,21 @@ function createZovaQueryHandle(
     }
   }
 
+  const closeIfUnfinished = () => {
+    if (!stmt) return
+    closed = true
+    cleanupStatement()
+  }
+
   const ensureInitialized = () => {
     if (initialized) {
       if (initError) throw initError
       return
     }
     initialized = true
+    onStart(closeIfUnfinished)
     try {
       stmt = db.prepare(sql)
-      activeStatements.add(stmt)
       if (bindings.length > 0) {
         bindParameters(stmt, bindings)
       }
@@ -265,6 +272,9 @@ function createZovaQueryHandle(
     },
     async fetch(maxRows: number): Promise<Row[] | null> {
       ensureInitialized()
+      if (closed) {
+        throw createDriverError("cancelled", CLOSED_BY_NEXT_QUERY)
+      }
       if (exhausted || !stmt) {
         return null
       }
@@ -498,7 +508,12 @@ export const zovaDriver: Driver = {
       throw mapZovaError(error)
     }
 
-    const activeStatements = new Set<NativeStatement>()
+    // An unfinished result locks the database, so a session keeps one at most.
+    let closeUnfinished: (() => void) | null = null
+    const onStart = (close: () => void) => {
+      closeUnfinished?.()
+      closeUnfinished = close
+    }
     let inTransaction = false
     const onStatementSucceeded = (sql: string) => {
       inTransaction = updateTransactionState(inTransaction, sql)
@@ -509,22 +524,13 @@ export const zovaDriver: Driver = {
     return {
       introspect,
       execute(sql: string, params?: unknown[]): QueryHandle {
-        return createZovaQueryHandle(db, activeStatements, onStatementSucceeded, sql, params)
+        return createZovaQueryHandle(db, onStart, onStatementSucceeded, sql, params)
       },
       async transaction(): Promise<TransactionState> {
         return inTransaction ? "open" : "idle"
       },
       async close(): Promise<void> {
-        for (const stmt of activeStatements) {
-          try {
-            if (!stmt.closed) {
-              stmt.close()
-            }
-          } catch {
-            // ignore cleanup error
-          }
-        }
-        activeStatements.clear()
+        closeUnfinished?.()
         if (!db.closed) {
           db.close()
         }

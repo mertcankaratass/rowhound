@@ -243,4 +243,36 @@ describe("@rowhound/driver-zova (#15)", () => {
       }
     })
   })
+
+  test("starting a query closes the session's unfinished result, which releases its lock", async () => {
+    await withTempDir(async (dir) => {
+      const dbPath = join(dir, "unfinished.zova")
+      createZovaFile(dbPath, [
+        "CREATE TABLE t (id INTEGER PRIMARY KEY)",
+        "INSERT INTO t VALUES (1), (2), (3)",
+      ])
+
+      const session = await zovaDriver.connect(
+        { path: dbPath, readOnly: "false" },
+        {},
+        { readOnly: false },
+      )
+      try {
+        const unfinished = session.execute("SELECT id FROM t")
+        expect((await unfinished.fetch(1))?.length).toBe(1)
+        await session.execute("DROP TABLE t").rowsAffected()
+
+        await expect(unfinished.fetch(1)).rejects.toMatchObject({ kind: "cancelled" })
+        expect(await unfinished.columns()).toEqual([{ name: "id", type: "" }])
+
+        // A result read to its end stays ended.
+        const finished = session.execute("SELECT 1 AS one")
+        expect((await finished.fetch(10))?.length).toBe(1)
+        await session.execute("SELECT 2 AS two").fetch(10)
+        expect(await finished.fetch(10)).toBeNull()
+      } finally {
+        await session.close()
+      }
+    })
+  })
 })
