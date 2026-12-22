@@ -7,7 +7,7 @@ It is in early development; see the
 
 ## Build from source
 
-Requirements: Bun 1.4.5.
+Requirements: Bun 1.5.0.
 
 ```sh
 git clone https://github.com/octacity-org/rowhound.git
