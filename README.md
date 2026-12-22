@@ -5,6 +5,24 @@ A native desktop database client for PostgreSQL, SQLite and Zova, built on
 It is in early development; see the
 [v1 roadmap](https://github.com/octacity-org/rowhound/issues/1).
 
+![A query and its results on a read-only production connection, in dark mode](screenshots/query-dark.webp)
+
+## Screenshots
+
+These use sample data. The app follows the system's light or dark appearance.
+
+Two statements run together, each with its own result tab:
+
+![Query results in light mode](screenshots/results-light.webp)
+
+The start screen:
+
+![The start screen in dark mode, with saved connections in the sidebar](screenshots/welcome-dark.webp)
+
+Editing a PostgreSQL connection:
+
+![The connection form in light mode](screenshots/connection-form-light.webp)
+
 ## Build from source
 
 Requirements: Bun 1.5.0.
